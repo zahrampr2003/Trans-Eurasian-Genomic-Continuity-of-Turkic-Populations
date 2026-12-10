@@ -1,0 +1,12 @@
+Population (n)	Decay Rate g ± SE (gen)	Admixture Date [95% Jackknife CI]	Amplitude A x 10^-3 (Z)	Affine Floor c (x 10^-4)	Curve Fit R^2	Signal Quality
+Azerbaijanis (23)	48.2 ± 17.6	554 CE [-448 to 1555 CE]	0.085 (5.24)	0.010	0.559	Significant
+Anatolian_Turks (19)	22.8 ± 4.9	1290 CE [1012 to 1568 CE]	0.089 (9.29)	-0.045	0.704	Significant
+Gagauz (12)	150.0 ± 39.5	Unresolved (No significant LD decay)	0.049 (1.47)	0.016	0.023	Weak/Noisy
+Balkars (22)	43.4 ± 9.6	691 CE [147 to 1234 CE]	0.091 (6.81)	0.010	0.683	Significant
+Kumyks (17)	44.6 ± 8.1	658 CE [198 to 1117 CE]	0.109 (6.30)	0.109	0.639	Significant
+Nogais (16)	17.0 ± 6.1	1458 CE [1111 to 1805 CE]	0.170 (9.75)	0.198	0.856	Significant
+Volga_Tatars (23)	44.3 ± 9.1	664 CE [149 to 1180 CE]	0.143 (7.29)	0.108	0.827	Significant
+Bashkirs (23)	28.3 ± 5.5	1129 CE [815 to 1442 CE]	0.184 (11.48)	0.053	0.851	Significant
+Turkmens (19)	45.2 ± 11.3	641 CE [-3 to 1284 CE]	0.171 (7.17)	0.413	0.810	Significant
+Uzbeks (32)	26.5 ± 4.7	1182 CE [914 to 1450 CE]	0.213 (12.60)	0.353	0.921	Significant
+Kyrgyz_Karakalpaks (34)	36.9 ± 5.6	880 CE [565 to 1196 CE]	0.263 (12.21)	0.352	0.941	Significant

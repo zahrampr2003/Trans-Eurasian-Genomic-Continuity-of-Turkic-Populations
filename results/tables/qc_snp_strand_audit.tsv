@@ -1,0 +1,5 @@
+Panel_vs_TurkicRef	Total_Shared_Autosomal_SNPs	Exact_Match	Allele_Swap_Flipped	Complement_Match	Complement_Swap_Flipped	Palindromic_Same_Order	Palindromic_Swapped	Incompatible_Alleles
+caucasus	268749	255361	13388	0	0	0	0	0
+afghan	268749	253090	15659	0	0	0	0	0
+khazar3	268749	257810	10939	0	0	0	0	0
+ALL_4_PANELS_INTERSECTION	268749	243387	25362	0	0	0	0	0

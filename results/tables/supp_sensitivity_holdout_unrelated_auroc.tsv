@@ -1,0 +1,10 @@
+Holdout_Cohort	Filter_Regime	N_Retained	N_Excluded	SuperLearner_AUROC
+Layer3_Holdout_Val1	Full_Holdout	148	0	0.8064516129032258
+Layer3_Holdout_Val1	Exclude_ge_2nd_Degree_KING_0.0884	144	4	0.8013915243516762
+Layer3_Holdout_Val1	Exclude_ge_3rd_Degree_KING_0.0442	144	4	0.8013915243516762
+Layer4_Holdout_Val2	Full_Holdout	142	0	0.8407670760611937
+Layer4_Holdout_Val2	Exclude_ge_2nd_Degree_KING_0.0884	140	2	0.8351648351648352
+Layer4_Holdout_Val2	Exclude_ge_3rd_Degree_KING_0.0442	139	3	0.8351473922902494
+Pooled_Sequestered_Holdout	Full_Holdout	290	0	0.8247538966365875
+Pooled_Sequestered_Holdout	Exclude_ge_2nd_Degree_KING_0.0884	284	6	0.818858695652174
+Pooled_Sequestered_Holdout	Exclude_ge_3rd_Degree_KING_0.0442	283	7	0.8187978142076503

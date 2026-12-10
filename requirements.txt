@@ -1,0 +1,14 @@
+# Python 3.12 dependencies imported by src/, run_pipeline.py, and tests/
+numpy==2.5.4
+scipy==1.18.1
+pandas==3.1.1
+scikit-learn==1.9.1
+matplotlib==3.11.1
+PyYAML==6.0.3
+joblib==1.6.0
+tabulate==0.10.0  # required by pandas.DataFrame.to_markdown()
+torch==2.14.1
+xgboost==3.4.1
+lightgbm==4.7.0
+shap==0.54.1
+pytest>=8.0.0     # test suite

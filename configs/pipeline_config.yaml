@@ -1,0 +1,392 @@
+# Pipeline configuration for the Turkic population genomics analysis
+
+study:
+  title: >-
+    Zero-Leakage Multi-Cohort Genomic Deconvolution, Regional Orthogonalization,
+    and Explainable Machine Learning Decipher the Trans-Eurasian Genomic
+    Continuity of Turkic-Speaking Populations
+  global_seed: 66157
+  omp_num_threads: 8
+  mkl_num_threads: 8
+
+paths:
+  # All paths are resolved relative to the repository root unless absolute or overridden via CLI
+  data_raw_dir: "data/raw"
+  data_fallback_dir: "data"
+  data_processed_dir: "data/processed"
+  models_dir: "models"
+  results_tables_dir: "results/tables"
+  results_json_dir: "results/json"
+  figures_dir: "figures"
+  logs_dir: "logs"
+
+plink_datasets:
+  turkic:
+    prefix: "turkic"
+    panel_source: 0
+    label: "Turkic_Estonian_Biocentre"
+  caucasus:
+    prefix: "caucasus_paper_data_dbSNP-b131_pos-b37_1KG_strand"
+    panel_source: 1
+    label: "Caucasus_1KG_Strand"
+  afghan:
+    prefix: "afghan"
+    panel_source: 2
+    label: "Afghan_Panel"
+  khazar3:
+    subdir: "full_data_panel_for_khazar_paper"
+    archive: "full_data_panel_for_khazar_paper.tar.bz2"
+    prefix: "khazar3_1-22_maf0.01mind0.035geno0.005"
+    panel_source: 3
+    label: "Khazar3_Panel"
+
+  # Prefixes already present in the primary 3 panels excluded during Khazar3 deduplication
+  khazar3_overlap_prefixes:
+    - "abh"
+    - "ch"
+    - "bal"
+    - "nogay"
+    - "armenia"
+    - "mordovia"
+    - "NorthOssetia"
+    - "tadjik"
+    - "Bulgaria"
+    - "kumyks"
+    - "UkrLv"
+    - "UkrBel"
+    - "Ukraine"
+    - "kurd"
+    - "tatars"
+    - "azerE"
+    - "azerB"
+    - "UZB"
+    - "Russia_Smol"
+    - "russianOrjol"
+
+genomic_masking:
+  autosome_min: 1
+  autosome_max: 22
+  mhc_region:
+    chr: 6
+    start_bp: 25000000
+    end_bp: 35000000
+  inversions:
+    - name: "chr8p23.1"
+      chr: 8
+      start_bp: 7000000
+      end_bp: 12500000
+    - name: "chr17q21.31"
+      chr: 17
+      start_bp: 43000000
+      end_bp: 45000000
+  n_screen_clean: 18000
+  n_screen_mhc: 300
+  n_neutral_windows: 120
+  n_hla_windows: 30
+  n_housekeeping_windows: 10
+  n_top_aim_snps: 480
+  n_top_ibs_snps: 2400
+  n_bot_hk_snps: 100
+  ibs_concordance_floor: 0.18
+  ibs_discovery_percentile: 90.0
+  ibs_bp_per_cm: 1500000.0
+  ibs_max_tract_cm: 12.0
+
+stage1:
+  pca_components: 4
+  mcd_support_fraction: 0.80
+  gmm_components: 2
+  gmm_n_init: 5
+  ibs_q_cutoff_pct: 88.0
+  maha_q_cutoff_pct: 95.0
+  posterior_threshold: 0.90
+  cv_splits: 5
+  hla_logreg_c: 0.5
+  neutral_logreg_c: 0.3
+
+stage2:
+  cv_splits: 5
+  lambda_ridge: 80.0
+  fdr_alpha: 0.05
+
+stage3:
+  f4_block_size_bp: 5000000
+  reference_poles:
+    - name: "East_Steppe_Siberia_Ref"
+      legacy_alias: "SSM_Ancient_Turkic"
+      source_layer: "layer1"
+      populations: []
+      description: "Layer-1 Real Siberian/East Steppe Panel (Buryats, Mongols, Evenks, Evens, Kets, Nganassans, Nenets, Kalmyks)"
+    - name: "Forest_Steppe_NE_Euro_Ref"
+      legacy_alias: "Western_Steppe_MLBA"
+      source_layer: "layer2"
+      populations: ["Russians", "Karelians", "Vepsas"]
+      description: "Discovery Real Forest-Steppe / NE European Panel (Russians, Karelians, Vepsas)"
+    - name: "Iranian_Plateau_Ref"
+      legacy_alias: "Iran_Neolithic_ChL"
+      source_layer: "layer2"
+      populations: ["Iranians", "Kurds"]
+      description: "Discovery Real Iranian Plateau Panel (Iranians/Persians, Kurds)"
+    - name: "Aegean_East_Med_Ref"
+      legacy_alias: "Anatolia_Neolithic_BA"
+      source_layer: "layer2"
+      populations: ["Greeks", "Cypriots", "Syrians"]
+      description: "Discovery Real Aegean / East Mediterranean Panel (Greeks, Cypriots, Syrians)"
+    - name: "Caucasus_Highland_Ref"
+      legacy_alias: "Caucasus_HG_Maykop"
+      source_layer: "layer2"
+      populations: ["Georgians", "Abkhazians", "Chechens", "Lezgins"]
+      description: "Discovery Real Caucasus Highland Panel (Georgians, Abkhazians, Chechens, Lezgins)"
+
+  regional_f4_contrasts:
+    - ["Azerbaijanis", "Iranians"]
+    - ["Azerbaijanis", "Kurds"]
+    - ["Azerbaijanis", "Armenians"]
+    - ["Azerbaijanis", "Georgians"]
+    - ["Anatolian_Turks", "Greeks"]
+    - ["Anatolian_Turks", "Armenians"]
+    - ["Anatolian_Turks", "Kurds"]
+    - ["Anatolian_Turks", "Cypriots"]
+    - ["Anatolian_Turks", "Syrians"]
+    - ["Turkmens", "Iranians"]
+    - ["Balkars", "Georgians"]
+    - ["Balkars", "Abkhazians"]
+    - ["Balkars", "Chechens"]
+    - ["Balkars", "North_Ossetians"]
+    - ["Kumyks", "Lezgins"]
+    - ["Kumyks", "Chechens"]
+    - ["Kumyks", "Abkhazians"]
+    - ["Nogais", "Abkhazians"]
+    - ["Nogais", "Chechens"]
+    - ["Gagauz", "Greeks"]
+    - ["Volga_Tatars", "Russians"]
+    - ["Volga_Tatars", "Mordvins"]
+    - ["Bashkirs", "Russians"]
+    - ["Chuvash", "Russians"]
+    - ["Turkmens", "Tajiks"]
+    - ["Uzbeks", "Tajiks"]
+    - ["Karakalpaks", "Tajiks"]
+    - ["Kyrgyz", "Tajiks"]
+
+stage4:
+  alder_d_min_morgans: 0.005
+  alder_d_max_morgans: 0.250
+  alder_n_edges: 50
+  alder_n_top_snps: 8800
+  alder_generation_years: 29.0
+  alder_present_year_ce: 1950.0
+  alder_min_amplitude_z: 2.0
+  alder_min_r2: 0.15
+  carrier_percentile: 90.0
+  west_eurasian_ref_pops:
+    - "Iranians"
+    - "Kurds"
+    - "Armenians"
+    - "Georgians"
+    - "Greeks"
+    - "Cypriots"
+    - "Syrians"
+    - "Lebanese"
+    - "Abkhazians"
+    - "Chechens"
+    - "Lezgins"
+    - "Bulgarians"
+    - "Romanians"
+    - "Germans"
+  target_ld_pops:
+    - ["Azerbaijanis", ["Azerbaijanis"]]
+    - ["Anatolian_Turks", ["Anatolian_Turks"]]
+    - ["Gagauz", ["Gagauz"]]
+    - ["Balkars", ["Balkars"]]
+    - ["Kumyks", ["Kumyks"]]
+    - ["Nogais", ["Nogais"]]
+    - ["Volga_Tatars", ["Volga_Tatars"]]
+    - ["Bashkirs", ["Bashkirs"]]
+    - ["Turkmens", ["Turkmens"]]
+    - ["Uzbeks", ["Uzbeks"]]
+    - ["Kyrgyz_Karakalpaks", ["Kyrgyz", "Karakalpaks"]]
+
+stage5:
+  n_bootstraps: 1000
+  subsample_fraction: 0.75
+  weakness_low: 0.55
+  weakness_high: 1.0
+  elasticnet_alpha: 0.045
+  elasticnet_l1_ratio: 0.65
+  cv_splits: 5
+  k_grid: [4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32]
+  min_k_parsimony: 8
+
+stage6:
+  outer_cv_splits: 5
+  inner_cv_splits: 5
+  n_bootstrap_ci: 5000
+  meta_c: 0.5
+  platt_c: 0.25
+  platt_logit_scale: 2.5
+  models:
+    elasticnet:
+      l1_ratio: 0.45
+      c: 0.75
+      max_iter: 1000
+    xgboost:
+      n_estimators: 140
+      max_depth: 4
+      learning_rate: 0.05
+      subsample: 0.80
+      colsample_bytree: 0.60
+      reg_lambda: 3.0
+      reg_alpha: 0.4
+    lightgbm:
+      n_estimators: 140
+      num_leaves: 15
+      max_depth: 4
+      learning_rate: 0.05
+      subsample: 0.85
+      colsample_bytree: 0.85
+      reg_lambda: 2.0
+      reg_alpha: 0.4
+    binn:
+      hidden_dim: 32
+      dropout_p: 0.20
+      lr: 0.006
+      weight_decay: 0.015
+      epochs: 55
+      batch_size: 48
+
+stage7:
+  ig_steps: 256
+  permutation_repeats: 30
+  multivariable_c: 0.65
+  fisher_ridge: 1.5
+
+figures:
+  dpi_png: 1200
+  palette:
+    navy: "#1B365D"
+    teal: "#008080"
+    crimson: "#B22222"
+    amber: "#D97706"
+    purple: "#6D28D9"
+    slate: "#475569"
+    light_grey: "#E2E8F0"
+    emerald: "#059669"
+
+# Mapping of PLINK .fam ID prefixes to [Nominal_Pop, Primary_Ethno_Label, Region, Latitude, Longitude]
+real_fam_prefix_map:
+  EthiopiaAm: ["Ethiopians_Outgroup", 0, "Layer0_African_Outgroup", 9.03, 38.74]
+  EthiopiaOr: ["Ethiopians_Outgroup", 0, "Layer0_African_Outgroup", 9.03, 38.74]
+  EthiopiaTi: ["Ethiopians_Outgroup", 0, "Layer0_African_Outgroup", 13.50, 39.47]
+  "NA": ["Yoruba_Outgroup", 0, "Layer0_African_Outgroup", 7.38, 3.95]
+
+  azerE: ["Azerbaijanis", 1, "Iran_Caucasus", 38.08, 46.29]
+  AZR: ["Azerbaijanis", 1, "Iran_Caucasus", 40.41, 49.87]
+  azerB: ["Azerbaijanis", 1, "Iran_Caucasus", 40.41, 49.87]
+  azerbaijani: ["Azerbaijanis", 1, "Iran_Caucasus", 38.08, 46.29]
+  azerF: ["Azerbaijanis", 1, "Iran_Caucasus", 38.08, 46.29]
+  azerb: ["Azerbaijanis", 1, "Iran_Caucasus", 40.41, 49.87]
+  tur: ["Anatolian_Turks", 1, "Iran_Caucasus", 39.93, 32.86]
+  gagauz: ["Gagauz", 1, "Balkans_West", 46.30, 28.66]
+  Gagauz: ["Gagauz", 1, "Balkans_West", 46.30, 28.66]
+  bal: ["Balkars", 1, "North_Caucasus", 43.49, 43.61]
+  balkar: ["Balkars", 1, "North_Caucasus", 43.49, 43.61]
+  kumyks: ["Kumyks", 1, "North_Caucasus", 42.98, 47.50]
+  kumyk: ["Kumyks", 1, "North_Caucasus", 42.98, 47.50]
+  Kumyk: ["Kumyks", 1, "North_Caucasus", 42.98, 47.50]
+  nogay: ["Nogais", 1, "North_Caucasus", 44.20, 45.60]
+  bashkir: ["Bashkirs", 1, "Volga_Ural", 54.74, 55.97]
+  tatars: ["Volga_Tatars", 1, "Volga_Ural", 55.79, 49.12]
+  tatar: ["Volga_Tatars", 1, "Volga_Ural", 55.79, 49.12]
+  kryashen: ["Volga_Tatars", 1, "Volga_Ural", 55.79, 49.12]
+  tatarmishar: ["Volga_Tatars", 1, "Volga_Ural", 55.79, 49.12]
+  chuvash: ["Chuvash", 1, "Volga_Ural", 56.13, 47.25]
+  turkm: ["Turkmens", 1, "Central_Asia", 37.96, 58.33]
+  turkmen: ["Turkmens", 1, "Central_Asia", 37.96, 58.33]
+  turkmE: ["Turkmens", 1, "Central_Asia", 37.96, 58.33]
+  turkmG: ["Turkmens", 1, "Central_Asia", 37.96, 58.33]
+  turkmu: ["Turkmens", 1, "Central_Asia", 37.96, 58.33]
+  turkmH: ["Turkmens", 1, "Central_Asia", 37.96, 58.33]
+  turkmBe: ["Turkmens", 1, "Central_Asia", 37.96, 58.33]
+  turkmV: ["Turkmens", 1, "Central_Asia", 37.96, 58.33]
+  Turkmen: ["Turkmens", 1, "Central_Asia", 37.96, 58.33]
+  UZB: ["Uzbeks", 1, "Central_Asia", 41.30, 69.24]
+  Uzbek: ["Uzbeks", 1, "Central_Asia", 41.30, 69.24]
+  usb: ["Uzbeks", 1, "Central_Asia", 41.30, 69.24]
+  uzbek: ["Uzbeks", 1, "Central_Asia", 41.30, 69.24]
+  KKA: ["Karakalpaks", 1, "Central_Asia", 42.46, 59.61]
+  KGZ: ["Kyrgyz", 1, "Central_Asia", 42.87, 74.59]
+  kirghiz: ["Kyrgyz", 1, "Central_Asia", 42.87, 74.59]
+  kirgiz: ["Kyrgyz", 1, "Central_Asia", 42.87, 74.59]
+  KirgizKGN: ["Kyrgyz", 1, "Central_Asia", 42.87, 74.59]
+  uighur: ["Uyghurs", 1, "Central_Asia", 43.83, 87.62]
+  yakut: ["Yakuts", 1, "Central_Asia", 62.03, 129.73]
+  tuva: ["Tuvans", 1, "Central_Asia", 51.72, 94.45]
+  altai: ["Altaians", 1, "Central_Asia", 51.96, 85.96]
+
+  iran: ["Iranians", 0, "Iran_Caucasus", 32.65, 51.67]
+  kurd: ["Kurds", 0, "Iran_Caucasus", 36.90, 45.00]
+  armenia: ["Armenians", 0, "Iran_Caucasus", 40.18, 44.51]
+  mg: ["Georgians", 0, "Iran_Caucasus", 41.72, 44.78]
+  GEO: ["Georgians", 0, "Iran_Caucasus", 41.72, 44.78]
+  Cyprus: ["Cypriots", 0, "Iran_Caucasus", 35.19, 33.38]
+  syria: ["Syrians", 0, "Iran_Caucasus", 33.51, 36.29]
+  Lebanon: ["Lebanese", 0, "Iran_Caucasus", 33.89, 35.50]
+  abh: ["Abkhazians", 0, "North_Caucasus", 43.00, 41.02]
+  abkhazian: ["Abkhazians", 0, "North_Caucasus", 43.00, 41.02]
+  ch: ["Chechens", 0, "North_Caucasus", 43.31, 45.69]
+  NorthOssetia: ["North_Ossetians", 0, "North_Caucasus", 43.02, 44.68]
+  ossetian: ["North_Ossetians", 0, "North_Caucasus", 43.02, 44.68]
+  kabardin: ["Kabardins", 0, "North_Caucasus", 43.49, 43.62]
+  lez: ["Lezgins", 0, "North_Caucasus", 41.62, 47.85]
+  lezgin: ["Lezgins", 0, "North_Caucasus", 41.62, 47.85]
+  tabassaran: ["Lezgins", 0, "North_Caucasus", 41.95, 47.95]
+  GRC: ["Greeks", 0, "Balkans_West", 37.98, 23.73]
+  GreeceCentr: ["Greeks", 0, "Balkans_West", 38.90, 22.43]
+  GreeceThessaly: ["Greeks", 0, "Balkans_West", 39.64, 22.42]
+  Bulgaria: ["Bulgarians", 0, "Balkans_West", 42.70, 23.32]
+  Romania: ["Romanians", 0, "Balkans_West", 44.43, 26.10]
+  tdj: ["Tajiks", 0, "Central_Asia", 38.56, 68.77]
+  TJ: ["Tajiks", 0, "Central_Asia", 38.56, 68.77]
+  tadjik: ["Tajiks", 0, "Central_Asia", 38.56, 68.77]
+  tad: ["Tajiks", 0, "Central_Asia", 38.56, 68.77]
+  Tadjik: ["Tajiks", 0, "Central_Asia", 38.56, 68.77]
+  Pashtun: ["Pashtuns", 0, "Central_Asia", 34.55, 69.20]
+  Hazara: ["Hazaras", 0, "Central_Asia", 34.82, 67.82]
+  mordovia: ["Mordvins", 0, "Volga_Ural", 54.18, 45.18]
+  udmurd: ["Udmurts", 0, "Volga_Ural", 56.85, 53.20]
+  komi: ["Komi", 0, "Volga_Ural", 61.67, 50.83]
+  Russia_Smol: ["Russians", 0, "Volga_Ural", 54.78, 32.04]
+  Russia_Kostr: ["Russians", 0, "Volga_Ural", 57.77, 40.93]
+  russianOrjol: ["Russians", 0, "Volga_Ural", 52.97, 36.07]
+  RussianOrjol: ["Russians", 0, "Volga_Ural", 52.97, 36.07]
+  Russia_Tver: ["Russians", 0, "Volga_Ural", 56.86, 35.91]
+  RussianKursk: ["Russians", 0, "Volga_Ural", 51.73, 36.19]
+  russianKursk: ["Russians", 0, "Volga_Ural", 51.73, 36.19]
+  RussianVoron: ["Russians", 0, "Volga_Ural", 51.67, 39.21]
+  russianVoron: ["Russians", 0, "Volga_Ural", 51.67, 39.21]
+  RusArch: ["Russians", 0, "Volga_Ural", 64.54, 40.54]
+  UkrLv: ["Ukrainians", 0, "Balkans_West", 49.84, 24.03]
+  UkrBel: ["Ukrainians", 0, "Balkans_West", 50.60, 36.59]
+  Ukraine: ["Ukrainians", 0, "Balkans_West", 50.45, 30.52]
+  UkrainePol: ["Ukrainians", 0, "Balkans_West", 49.59, 34.55]
+  karelia: ["Karelians", 0, "Volga_Ural", 61.78, 34.35]
+  vepsa: ["Vepsas", 0, "Volga_Ural", 60.60, 35.00]
+  German: ["Germans", 0, "Balkans_West", 51.16, 10.45]
+
+  kalmyk: ["Kalmyks", 0, "Layer1_Steppe_Siberia_Ref", 46.31, 44.26]
+  buriat: ["Buryats", 0, "Layer1_Steppe_Siberia_Ref", 51.83, 107.58]
+  Buryat: ["Buryats", 0, "Layer1_Steppe_Siberia_Ref", 51.83, 107.58]
+  Burya: ["Buryats", 0, "Layer1_Steppe_Siberia_Ref", 51.83, 107.58]
+  MON: ["Mongols", 0, "Layer1_Steppe_Siberia_Ref", 47.92, 106.92]
+  mongol: ["Mongols", 0, "Layer1_Steppe_Siberia_Ref", 47.92, 106.92]
+  nenets: ["Nenets", 0, "Layer1_Steppe_Siberia_Ref", 67.64, 53.00]
+  tunNenets_Sam: ["Nenets", 0, "Layer1_Steppe_Siberia_Ref", 67.64, 53.00]
+  forNenets_tin: ["Nenets", 0, "Layer1_Steppe_Siberia_Ref", 67.64, 53.00]
+  nganassanDu: ["Nganassans", 0, "Layer1_Steppe_Siberia_Ref", 71.00, 93.00]
+  nganassanVo: ["Nganassans", 0, "Layer1_Steppe_Siberia_Ref", 71.00, 93.00]
+  evenkAA: ["Evenks", 0, "Layer1_Steppe_Siberia_Ref", 60.00, 105.00]
+  evenAA: ["Evens", 0, "Layer1_Steppe_Siberia_Ref", 63.00, 140.00]
+  even: ["Evens", 0, "Layer1_Steppe_Siberia_Ref", 63.00, 140.00]
+  keto: ["Kets", 0, "Layer1_Steppe_Siberia_Ref", 62.00, 89.00]
+  koryak: ["Koryaks", 0, "Layer1_Steppe_Siberia_Ref", 60.00, 165.00]
+  chukchi: ["Chukchis", 0, "Layer1_Steppe_Siberia_Ref", 66.00, 172.00]
