@@ -82,3 +82,51 @@ def test_binn_no_double_scaling_ig_and_checkpoint_roundtrip(tmp_path: Path) -> N
         reloaded = DeepArchaeogeneticBINNClassifier.load_checkpoint(ckpt)
         probs_reloaded = reloaded.predict_proba(X)[:, 1]
         np.testing.assert_allclose(probs_orig, probs_reloaded, atol=1e-6)
+
+
+def test_exact_simplex_qp_and_ibs_contiguity_guard() -> None:
+    """Verify exact simplex QP recovers poles exactly and IBS runs split across large gaps."""
+    from src.io_plink import compute_real_chromosomal_ibs_runs
+    from src.stage3_deconvolution import solve_simplex_projected_nnls
+
+    rng = np.random.default_rng(42)
+    S = rng.uniform(0.1, 0.9, size=(60, 5))
+    W_poles = solve_simplex_projected_nnls(S.T, S)
+    np.testing.assert_allclose(W_poles, np.eye(5), atol=1e-6)
+
+    w_true = np.array([0.20, 0.35, 0.15, 0.20, 0.10])
+    W_mix = solve_simplex_projected_nnls((S @ w_true)[None, :], S)
+    np.testing.assert_allclose(W_mix[0], w_true, atol=1e-6)
+    assert np.all(W_mix >= 0.0) and abs(float(np.sum(W_mix)) - 1.0) < 1e-9
+
+    # Two hits separated by 10 Mb (> 3 Mb max_inter_snp_gap_bp) must NOT form a >5 cM tract
+    bp = np.array([1_000_000, 11_000_000, 12_000_000, 13_000_000, 14_500_000], dtype=int)
+    chrom = np.ones(5, dtype=int)
+    G = np.array([[1.0, 1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0, 0.0]], dtype=float)
+    steppe = np.full(5, 0.9)
+    outg = np.full(5, 0.1)
+    is_disc = np.array([True, True])
+    b12, b25, b5 = compute_real_chromosomal_ibs_runs(
+        G, chrom, bp, steppe, outg, is_disc,
+        concordance_floor=0.18, discovery_percentile=50.0,
+        bp_per_cm=1.0e6, max_inter_snp_gap_bp=3_000_000, min_snps_per_run=3,
+    )
+    assert b5[0] == 0.0, "10 Mb gap should split run so no >5 cM artifact is produced"
+    assert abs(b25[0] - 3.5) < 1e-6, "Contiguous 4-SNP segment (11.0-14.5 Mb = 3.5 cM) should land in 2-5 cM bin"
+    assert b12[1] == 0.0 and b25[1] == 0.0 and b5[1] == 0.0
+
+
+def test_persisted_models_deserialize_if_present() -> None:
+    """Verify any persisted model artifacts in models/ deserialize cleanly under src.* layout."""
+    import joblib
+
+    models_dir = REPO_ROOT / "models"
+    if not models_dir.exists():
+        return
+    for jp in sorted(models_dir.glob("*.joblib")):
+        obj = joblib.load(jp)
+        assert obj is not None
+    pt_path = models_dir / "model_Deep_Archaeogenetic_BINN.pt"
+    if HAS_TORCH and pt_path.exists():
+        reloaded = DeepArchaeogeneticBINNClassifier.load_checkpoint(pt_path)
+        assert reloaded.in_features_ > 0

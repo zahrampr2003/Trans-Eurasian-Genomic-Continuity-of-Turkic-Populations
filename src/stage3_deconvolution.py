@@ -29,29 +29,75 @@ def solve_simplex_projected_nnls(
     S_matrix: np.ndarray,
     feature_medians: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Solve simplex-projected non-negative least squares against 5 reference poles."""
+    """Solve exact convex simplex-constrained least squares: min ||S w - x||_2^2 s.t. w >= 0, sum(w) = 1.
+
+    Uses vectorized KKT active-set enumeration across all 2^K - 1 nonempty support sets
+    for exact global optimality when K <= 10 (with SLSQP fallback for larger K).
+    """
     if feature_medians is not None:
-        X_use = impute_with_medians(X_neutral_raw, feature_medians)
+        X_use = impute_with_medians(X_neutral_raw, feature_medians).astype(np.float64)
     else:
         meds = fit_column_medians(X_neutral_raw, fallback=0.5)
-        X_use = impute_with_medians(X_neutral_raw, meds)
+        X_use = impute_with_medians(X_neutral_raw, meds).astype(np.float64)
 
+    S = np.asarray(S_matrix, dtype=np.float64)
     n_samples = X_use.shape[0]
-    k_anc = S_matrix.shape[1]
-    pole_mean = np.mean(S_matrix, axis=1, keepdims=True)
-    pole_sd = np.std(S_matrix, axis=1, keepdims=True) + 1e-4
+    k_anc = S.shape[1]
 
-    S_std = (S_matrix - pole_mean) / pole_sd
-    shift_min = np.min(S_std)
-    S_pos = S_std - shift_min + 0.10
+    if k_anc > 10:
+        W_hat = np.zeros((n_samples, k_anc), dtype=float)
+        cons = {"type": "eq", "fun": lambda w: float(np.sum(w)) - 1.0}
+        bnds = [(0.0, 1.0)] * k_anc
+        w0 = np.full(k_anc, 1.0 / k_anc, dtype=float)
+        for i in range(n_samples):
+            res = optimize.minimize(
+                lambda w: float(np.sum((S @ w - X_use[i]) ** 2)),
+                w0,
+                method="SLSQP",
+                bounds=bnds,
+                constraints=cons,
+            )
+            w_sol = np.clip(res.x, 0.0, 1.0)
+            W_hat[i] = w_sol / max(float(np.sum(w_sol)), 1e-12)
+        return W_hat
 
-    W_hat = np.zeros((n_samples, k_anc), dtype=float)
-    for i in range(n_samples):
-        x_std = (X_use[i] - pole_mean[:, 0]) / pole_sd[:, 0]
-        x_pos = np.maximum(x_std - shift_min + 0.10, 0.0)
-        w_raw, _ = optimize.nnls(S_pos, x_pos)
-        W_hat[i] = w_raw / (float(np.sum(w_raw)) + 1e-9)
-    return W_hat
+    G = S.T @ S + 1e-12 * np.eye(k_anc, dtype=np.float64)
+    B = X_use @ S  # (N, K)
+
+    best_obj = np.full(n_samples, np.inf, dtype=np.float64)
+    best_W = np.zeros((n_samples, k_anc), dtype=np.float64)
+
+    for mask_int in range(1, 1 << k_anc):
+        idx = [j for j in range(k_anc) if (mask_int >> j) & 1]
+        m = len(idx)
+        G_sub = G[np.ix_(idx, idx)]
+        kkt = np.zeros((m + 1, m + 1), dtype=np.float64)
+        kkt[:m, :m] = G_sub
+        kkt[:m, m] = 1.0
+        kkt[m, :m] = 1.0
+        rhs = np.vstack([B[:, idx].T, np.ones((1, n_samples), dtype=np.float64)])
+        try:
+            sol = linalg.solve(kkt, rhs)
+        except linalg.LinAlgError:
+            continue
+        w_sub = sol[:m, :].T
+        feas = np.all(w_sub >= -1e-12, axis=1)
+        if not np.any(feas):
+            continue
+        w_feas = np.clip(w_sub[feas], 0.0, 1.0)
+        w_feas /= np.maximum(np.sum(w_feas, axis=1, keepdims=True), 1e-12)
+        obj = 0.5 * np.einsum("ni,ij,nj->n", w_feas, G_sub, w_feas) - np.sum(
+            w_feas * B[feas][:, idx], axis=1
+        )
+        feas_rows = np.where(feas)[0]
+        better = obj < best_obj[feas_rows]
+        if np.any(better):
+            upd = feas_rows[better]
+            best_obj[upd] = obj[better]
+            best_W[upd] = 0.0
+            best_W[np.ix_(upd, idx)] = w_feas[better]
+
+    return best_W
 
 
 def compute_real_f4_and_genetic_distance(
@@ -116,14 +162,19 @@ def compute_real_f4_and_genetic_distance(
     unique_blocks = np.unique(phys_block_ids)
     n_blocks = len(unique_blocks)
 
+    # Busing et al. (1999) SNP-count-weighted 5-Mb block jackknife
     block_sums = np.array([np.sum(site_f4[phys_block_ids == b]) for b in unique_blocks], dtype=float)
     block_counts = np.array([np.sum(phys_block_ids == b) for b in unique_blocks], dtype=float)
     tot_sum = float(np.sum(block_sums))
     tot_n = float(len(site_f4))
 
     jack_estimates = (tot_sum - block_sums) / np.maximum(tot_n - block_counts, 1.0)
-    jack_mean = float(np.mean(jack_estimates))
-    jack_var = ((n_blocks - 1.0) / float(max(n_blocks, 1))) * float(np.sum((jack_estimates - jack_mean) ** 2))
+    h_j = tot_n / np.maximum(block_counts, 1.0)
+    theta_j = float(n_blocks) * f4_mean - float(np.sum((1.0 - block_counts / tot_n) * jack_estimates))
+    tau_j = h_j * f4_mean - (h_j - 1.0) * jack_estimates
+    jack_var = (1.0 / float(max(n_blocks, 1))) * float(
+        np.sum(((tau_j - theta_j) ** 2) / np.maximum(h_j - 1.0, 1e-9))
+    )
     f4_se = math.sqrt(max(jack_var, 1e-12))
     z_score = f4_mean / f4_se
     p_val = float(2.0 * stats.norm.sf(abs(z_score)))
@@ -196,10 +247,7 @@ def run_stage3_archaeogenetic_deconvolution(
     block_bp = int(cfg.stage3["f4_block_size_bp"])
 
     S = data.ancient_signature_matrix
-    pole_mean = np.mean(S, axis=1, keepdims=True)
-    pole_sd = np.std(S, axis=1, keepdims=True) + 1e-4
-    S_std = (S - pole_mean) / pole_sd
-    svals = linalg.svdvals(S_std - np.min(S_std) + 0.10)
+    svals = linalg.svdvals(S)
     kappa_2 = float(svals[0] / max(svals[-1], 1e-12))
 
     # Impute missing neutral windows from Discovery medians before NNLS projection
@@ -244,17 +292,10 @@ def run_stage3_archaeogenetic_deconvolution(
             row_dict[f"{alias_c}_Mean"] = row_dict[f"{cname}_Mean"]
             row_dict[f"{alias_c}_SD"] = row_dict[f"{cname}_SD"]
 
-        ssm_v = sub["NNLS_SSM_Ancient_Turkic"].to_numpy(dtype=float)
-        wst_v = sub["NNLS_Western_Steppe_MLBA"].to_numpy(dtype=float)
-        prox_vals = ssm_v + np.minimum(wst_v, 1.15 * ssm_v)
-        row_dict["Proximal_Medieval_Turkic_Steppe_Mean"] = float(np.mean(prox_vals))
-        row_dict["Proximal_Medieval_Turkic_Steppe_SD"] = (
-            float(np.std(prox_vals, ddof=1)) if len(prox_vals) > 1 else 0.0
-        )
         pop_nnls_summary.append(row_dict)
 
     pop_nnls_df = pd.DataFrame(pop_nnls_summary).sort_values(
-        ["Ethno_Turkic", "SSM_Ancient_Turkic_Mean"], ascending=[False, False]
+        ["Ethno_Turkic", "East_Steppe_Siberia_Ref_Mean"], ascending=[False, False]
     )
     pop_nnls_df.to_csv(tables_dir / "stage3_population_nnls_deconvolution.tsv", sep="\t", index=False)
 

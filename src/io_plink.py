@@ -64,6 +64,12 @@ class QuadLayerGenomicData:
     cryptic_relatedness_summary: Dict[str, Any] = field(default_factory=dict)
     missingness_summary: Dict[str, float] = field(default_factory=dict)
     split_sha256_manifest: Dict[str, str] = field(default_factory=dict)
+    # Pre-oriented 2,400-SNP IBS inputs for nested fold-specific threshold fitting
+    G_core_ibs_oriented: np.ndarray = field(default_factory=lambda: np.empty((0, 0), dtype=np.float32))
+    chr_ibs_2400: np.ndarray = field(default_factory=lambda: np.array([], dtype=int))
+    bp_ibs_2400: np.ndarray = field(default_factory=lambda: np.array([], dtype=int))
+    ssm_ibs_ref_2400: np.ndarray = field(default_factory=lambda: np.array([], dtype=float))
+    out_ibs_ref_2400: np.ndarray = field(default_factory=lambda: np.array([], dtype=float))
 
 
 def _locate_existing_file(
@@ -265,13 +271,16 @@ def compute_real_chromosomal_ibs_runs(
     is_discovery_mask: np.ndarray,
     concordance_floor: float = 0.18,
     discovery_percentile: float = 90.0,
-    bp_per_cm: float = 1.5e6,
+    bp_per_cm: float = 1.0e6,
+    max_inter_snp_gap_bp: int = 3_000_000,
+    min_snps_per_run: int = 3,
     max_tract_cm: float = 12.0,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Compute within-chromosome Steppe IBS run sharing spans (1-2, 2-5, >5 cM).
+    """Compute contiguity-guarded within-chromosome Steppe IBS run sharing spans (1-2, 2-5, >5 cM).
 
-    Missing genotypes (np.nan) are excluded from Discovery percentile thresholds
-    and do not register as Steppe concordance hits.
+    Runs are split whenever consecutive markers exceed max_inter_snp_gap_bp so spans cannot
+    bridge centromeres or sparse marker deserts, and require at least min_snps_per_run hits.
+    Missing genotypes (np.nan) are excluded from reference percentile thresholds.
     """
     n_ind = G_clean.shape[0]
     ibs_1_2 = np.zeros(n_ind, dtype=np.float64)
@@ -287,28 +296,37 @@ def compute_real_chromosomal_ibs_runs(
 
     for c_id in np.unique(chr_vec):
         c_mask = chr_vec == c_id
-        if int(np.sum(c_mask)) < 5:
+        if int(np.sum(c_mask)) < max(5, min_snps_per_run):
             continue
         bp_c = bp_vec[c_mask]
         hits_c = hits[:, c_mask]
 
-        for i in range(n_ind):
-            h_row = hits_c[i]
-            if not np.any(h_row):
+        # Break chromosome into physically contiguous marker segments separated by gaps > max_inter_snp_gap_bp
+        gap_breaks = np.where(np.diff(bp_c) > max_inter_snp_gap_bp)[0] + 1
+        segments = np.split(np.arange(len(bp_c)), gap_breaks)
+
+        for seg in segments:
+            if len(seg) < min_snps_per_run:
                 continue
-            padded = np.concatenate([[False], h_row, [False]])
-            starts = np.where(padded[1:] & (~padded[:-1]))[0]
-            ends = np.where((~padded[1:]) & padded[:-1])[0] - 1
-            for s_idx, e_idx in zip(starts, ends):
-                if (e_idx - s_idx + 1) < 2:
+            bp_s = bp_c[seg]
+            hits_s = hits_c[:, seg]
+            for i in range(n_ind):
+                h_row = hits_s[i]
+                if not np.any(h_row):
                     continue
-                span_cm = float(bp_c[e_idx] - bp_c[s_idx]) / bp_per_cm
-                if 1.0 <= span_cm < 2.0:
-                    ibs_1_2[i] += span_cm
-                elif 2.0 <= span_cm < 5.0:
-                    ibs_2_5[i] += span_cm
-                elif span_cm >= 5.0:
-                    ibs_gt5[i] += min(span_cm, max_tract_cm)
+                padded = np.concatenate([[False], h_row, [False]])
+                starts = np.where(padded[1:] & (~padded[:-1]))[0]
+                ends = np.where((~padded[1:]) & padded[:-1])[0] - 1
+                for s_idx, e_idx in zip(starts, ends):
+                    if (e_idx - s_idx + 1) < min_snps_per_run:
+                        continue
+                    span_cm = float(bp_s[e_idx] - bp_s[s_idx]) / bp_per_cm
+                    if 1.0 <= span_cm < 2.0:
+                        ibs_1_2[i] += span_cm
+                    elif 2.0 <= span_cm < 5.0:
+                        ibs_2_5[i] += span_cm
+                    elif span_cm >= 5.0:
+                        ibs_gt5[i] += min(span_cm, max_tract_cm)
 
     return ibs_1_2, ibs_2_5, ibs_gt5
 
@@ -852,6 +870,8 @@ def build_or_ingest_quad_layer_cohorts(cfg: PipelineConfig) -> QuadLayerGenomicD
         concordance_floor=float(gm_cfg["ibs_concordance_floor"]),
         discovery_percentile=float(gm_cfg["ibs_discovery_percentile"]),
         bp_per_cm=float(gm_cfg["ibs_bp_per_cm"]),
+        max_inter_snp_gap_bp=int(gm_cfg.get("ibs_max_inter_snp_gap_bp", 3_000_000)),
+        min_snps_per_run=int(gm_cfg.get("ibs_min_snps_per_run", 3)),
         max_tract_cm=float(gm_cfg["ibs_max_tract_cm"]),
     )
 
@@ -866,17 +886,17 @@ def build_or_ingest_quad_layer_cohorts(cfg: PipelineConfig) -> QuadLayerGenomicD
     X_real_all = np.hstack([G_win_neutral_raw, G_win_mhc_raw, G_win_hk_raw]).astype(np.float64)
 
     layer2_df = df_core.iloc[l2_idx].copy().reset_index(drop=True)
-    layer2_df["Cohort_Layer"] = "GSE66157_Discovery"
+    layer2_df["Cohort_Layer"] = "Layer2_Discovery_Split"
     layer2_df["Core_Row_Index"] = l2_idx
     layer2_X = X_real_all[l2_idx]
 
     layer3_df = df_core.iloc[l3_idx].copy().reset_index(drop=True)
-    layer3_df["Cohort_Layer"] = "Estonian_Holdout_Val1"
+    layer3_df["Cohort_Layer"] = "Layer3_Holdout_Split1"
     layer3_df["Core_Row_Index"] = l3_idx
     layer3_X = X_real_all[l3_idx]
 
     layer4_df = df_core.iloc[l4_idx].copy().reset_index(drop=True)
-    layer4_df["Cohort_Layer"] = "Estonian_Holdout_Val2"
+    layer4_df["Cohort_Layer"] = "Layer4_Holdout_Split2"
     layer4_df["Core_Row_Index"] = l4_idx
     layer4_X = X_real_all[l4_idx]
 
@@ -935,4 +955,9 @@ def build_or_ingest_quad_layer_cohorts(cfg: PipelineConfig) -> QuadLayerGenomicD
         cryptic_relatedness_summary=cryptic_summary,
         missingness_summary=miss_summary,
         split_sha256_manifest=split_sha256_manifest,
+        G_core_ibs_oriented=G_core_ibs_oriented.astype(np.float32),
+        chr_ibs_2400=chr_clean_all[top_ibs_loc],
+        bp_ibs_2400=bp_clean_all[top_ibs_loc],
+        ssm_ibs_ref_2400=ssm_ibs_ref,
+        out_ibs_ref_2400=out_ibs_ref,
     )

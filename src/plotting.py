@@ -99,9 +99,9 @@ def generate_all_8_publication_figures(
     n_tot_fig1 = n_l1_ref + len(y2) + len(y3) + len(y4)
     cohorts_labels = [
         f"Layer 1: East Steppe/Siberia\nReference Panel (N={n_l1_ref})",
-        f"Layer 2: Discovery Cohort\n(Estonian Biocentre, N={len(y2)})",
-        f"Layer 3: Holdout Val 1\n(Sequestered Split, N={len(y3)})",
-        f"Layer 4: Holdout Val 2\n(Sequestered Split, N={len(y4)})",
+        f"Layer 2: Discovery Split\n(60%, 4 Panels, N={len(y2)})",
+        f"Layer 3: Holdout Split 1\n(20%, 4 Panels, N={len(y3)})",
+        f"Layer 4: Holdout Split 2\n(20%, 4 Panels, N={len(y4)})",
     ]
     counts_t = [0, int(np.sum(y2 == 1)), int(np.sum(y3 == 1)), int(np.sum(y4 == 1))]
     counts_n = [n_l1_ref, int(np.sum(y2 == 0)), int(np.sum(y3 == 0)), int(np.sum(y4 == 0))]
@@ -168,12 +168,12 @@ def generate_all_8_publication_figures(
             marker="x",
             s=42,
             lw=1.5,
-            label=f"Boundary Admixed Outliers (n={int(np.sum(m_flag))})",
+            label=f"West-Eurasian Boundary Overlap (n={int(np.sum(m_flag))})",
         )
     ax1c.axvline(0.90, color=PALETTE["crimson"], ls="--", lw=1.2)
     ax1c.set_xlabel("GMM Posterior Probability of Sympatric Non-Turkic Cluster")
-    ax1c.set_ylabel("Real Chromosomal Steppe IBS Run Sharing (cM)")
-    ax1c.set_title("C. Boundary Admixture Outlier Sensitivity Audit (F_ethno)")
+    ax1c.set_ylabel("Chromosomal Steppe IBS Run Sharing (cM)")
+    ax1c.set_title("C. West-Eurasian Genetic-Space Overlap Audit (F_ethno)")
     ax1c.legend(loc="upper right", bbox_to_anchor=(0.84, 0.99), frameon=False)
 
     ax1d = fig1.add_subplot(gs1[1, 1])
@@ -217,7 +217,7 @@ def generate_all_8_publication_figures(
 
     ax2a = fig2.add_subplot(gs2_top[0])
     nnls_df = pd.DataFrame(stage3_res["population_nnls_table"])
-    nnls_df = nnls_df.sort_values(["Ethno_Turkic", "SSM_Ancient_Turkic_Mean"], ascending=[False, False])
+    nnls_df = nnls_df.sort_values(["Ethno_Turkic", "East_Steppe_Siberia_Ref_Mean"], ascending=[False, False])
     pops_order = nnls_df["Population"].tolist()
     x_idx = np.arange(len(pops_order))
     comp_colors = [PALETTE["teal"], PALETTE["navy"], PALETTE["amber"], PALETTE["purple"], PALETTE["slate"]]
@@ -282,26 +282,26 @@ def generate_all_8_publication_figures(
 
     ax3a = fig3.add_subplot(gs3[0, 0])
     ibd_df = pd.DataFrame(stage4_res["ibd_spectrum_table"])
-    ibd_l2 = ibd_df[ibd_df["Cohort"] == "GSE66157_Discovery"].iloc[:3]
+    ibd_l2 = ibd_df[ibd_df["Cohort"] == "Layer2_Discovery_Split"].iloc[:3]
     bins_labels = ["1.0 - 2.0 cM", "2.0 - 5.0 cM", "> 5.0 cM"]
     xb = np.arange(3)
     ax3a.bar(
         xb - 0.18,
         ibd_l2["Turkic_Mean_cM"],
-        yerr=ibd_l2["Turkic_SD_cM"] / 4.0,
+        yerr=1.96 * ibd_l2["Turkic_SE_cM"],
         width=0.34,
         color=PALETTE["teal"],
         capsize=3,
-        label="Turkic Populations",
+        label="Turkic Populations (Mean +/- 95% CI)",
     )
     ax3a.bar(
         xb + 0.18,
         ibd_l2["NonTurkic_Mean_cM"],
-        yerr=ibd_l2["NonTurkic_SD_cM"] / 4.0,
+        yerr=1.96 * ibd_l2["NonTurkic_SE_cM"],
         width=0.34,
         color=PALETTE["slate"],
         capsize=3,
-        label="Sympatric Non-Turkic",
+        label="Sympatric Non-Turkic (Mean +/- 95% CI)",
     )
     ax3a.set_xticks(xb)
     ax3a.set_xticklabels(bins_labels)
@@ -358,7 +358,7 @@ def generate_all_8_publication_figures(
     uni_df = pd.DataFrame(stage4_res["uniparental_table"])
     y_uni = np.arange(len(uni_df))
     labels_u = [
-        f"{'Discovery' if 'Discovery' in r['Cohort'] else ('Holdout Val1' if 'Val1' in r['Cohort'] else 'Holdout Val2')} "
+        f"{'Discovery Split' if 'Discovery' in r['Cohort'] else ('Holdout Split 1' if 'Split1' in r['Cohort'] or 'Val1' in r['Cohort'] else 'Holdout Split 2')} "
         f"({'SSM' if 'SSM' in r['Marker_System'] else 'IBS'})"
         for _, r in uni_df.iterrows()
     ]
@@ -421,7 +421,7 @@ def generate_all_8_publication_figures(
     ax4b.legend(loc="lower right", frameon=False)
 
     ax4c = fig4.add_subplot(gs4_bot[0])
-    order_samples = np.argsort(-y2 * 10.0 - data.layer2_df["NNLS_SSM_Ancient_Turkic"].to_numpy(dtype=float))
+    order_samples = np.argsort(-y2 * 10.0 - data.layer2_df["NNLS_East_Steppe_Siberia_Ref"].to_numpy(dtype=float))
     X_heat = stage7_res["X2_sig_std"][order_samples].T
     im = ax4c.imshow(np.clip(X_heat, -2.5, 2.5), aspect="auto", cmap="RdBu_r", interpolation="nearest")
     cax4 = fig4.add_axes([right_edge + 0.012, 0.10, 0.013, 0.34])
@@ -566,7 +566,7 @@ def generate_all_8_publication_figures(
     gs7 = gridspec.GridSpec(2, 2, hspace=0.38, wspace=0.32)
 
     shap_mat = stage7_res["shap_values_matrix"]
-    X_std_sig = stage7_res["X2_sig_std"]
+    X_std_sig = stage7_res.get("X_hold_sig_std", stage7_res["X2_sig_std"])
     f_names = [n.replace("IBD_", "IBS_") for n in stage7_res["selected_names"]]
     order_sh = np.argsort(np.mean(np.abs(shap_mat), axis=0))
 
@@ -589,7 +589,7 @@ def generate_all_8_publication_figures(
     ax7a.set_yticks(np.arange(len(f_names)))
     ax7a.set_yticklabels([f_names[i][:32] for i in order_sh], fontsize=6.6)
     ax7a.set_xlabel("First-Order TreeSHAP Attribution phi_u(f, x) (Log-Odds)")
-    ax7a.set_title("A. Real First-Order TreeSHAP Summary Distribution")
+    ax7a.set_title("A. Holdout First-Order TreeSHAP Summary Distribution (N=290)")
 
     ax7b = fig7.add_subplot(gs7[0, 1])
     xai_df = pd.DataFrame(stage7_res["xai_feature_table"]).iloc[::-1]
@@ -598,18 +598,18 @@ def generate_all_8_publication_figures(
     ig_norm = xai_df["Mean_Abs_IntegratedGradients"] / max(
         float(xai_df["Mean_Abs_IntegratedGradients"].max()), 1e-9
     )
-    pm_norm = xai_df["Permutation_Delta_Brier_Mean"] / max(
-        float(xai_df["Permutation_Delta_Brier_Mean"].max()), 1e-9
-    )
-    ax7b.barh(yx - 0.22, sh_norm, height=0.22, color=PALETTE["teal"], label="TreeSHAP |phi_u|")
+    pm_vals = np.maximum(xai_df["Permutation_Delta_Brier_Mean"].to_numpy(dtype=float), 0.0)
+    pm_norm = pm_vals / max(float(np.max(pm_vals)), 1e-9)
+    ax7b.barh(yx - 0.22, sh_norm, height=0.22, color=PALETTE["teal"], label="TreeSHAP |phi_u| (Holdout)")
     ax7b.barh(yx, ig_norm, height=0.22, color=PALETTE["purple"], label="256-Step BINN Integrated Gradients")
-    ax7b.barh(yx + 0.22, pm_norm, height=0.22, color=PALETTE["amber"], label="30-Repeat Permutation Brier Increase")
+    ax7b.barh(yx + 0.22, pm_norm, height=0.22, color=PALETTE["amber"], label="30-Repeat Holdout Permutation Brier")
     ax7b.set_yticks(yx)
     ax7b.set_yticklabels([n.replace("IBD_", "IBS_")[:32] for n in xai_df["Feature_Name"]], fontsize=6.6)
     ax7b.set_xlabel("Normalized Attribution Magnitude")
     rho_brier = stage7_res.get("xai_spearman_rho_shap_vs_brier", float("nan"))
+    rho_ig = stage7_res.get("xai_spearman_rho_shap_vs_ig", float("nan"))
     ax7b.set_title(
-        f"B. Tri-Modal XAI Attribution (SHAP vs. Brier rho = {rho_brier:.3f})"
+        f"B. Holdout XAI Attribution (SHAP-Brier rho={rho_brier:+.2f}; SHAP-IG rho={rho_ig:+.2f})"
     )
     ax7b.set_ylim(-2.15, len(xai_df) - 0.35)
     ax7b.legend(
@@ -703,14 +703,14 @@ def generate_all_8_publication_figures(
     ax8b = fig8.add_subplot(gs8[0, 1])
     st_df = pd.DataFrame(stage7_res["stratum_fairness_table"])
     xs = np.arange(len(st_df))
-    ax8b.bar(xs - 0.17, st_df["AUROC"], width=0.32, color=PALETTE["teal"], label="Stratum AUROC")
-    ax8b.bar(xs + 0.17, st_df["Balanced_Accuracy"], width=0.32, color=PALETTE["navy"], label="Stratum Balanced Accuracy")
-    ax8b.axhline(0.85, color=PALETTE["crimson"], ls="--", lw=1.1, label="Equity Parity Floor")
+    ax8b.bar(xs - 0.17, st_df["AUROC"], width=0.32, color=PALETTE["teal"], label="Pooled Stratum AUROC (N=795)")
+    ax8b.bar(xs + 0.17, st_df["Holdout_AUROC"], width=0.32, color=PALETTE["navy"], label="Holdout Stratum AUROC (N=290)")
+    ax8b.axhline(0.50, color=PALETTE["slate"], ls=":", lw=1.0, label="Chance Baseline (0.50)")
     ax8b.set_xticks(xs)
     ax8b.set_xticklabels([g.replace("_", "\n") for g in st_df["Geographic_Stratum"]], fontsize=7.2)
-    ax8b.set_ylim(0.50, 1.07)
-    ax8b.set_ylabel("Performance Metric")
-    ax8b.set_title("B. Trans-Eurasian Geographic Subgroup Fairness Audit")
+    ax8b.set_ylim(0.45, 1.05)
+    ax8b.set_ylabel("Stratum AUROC")
+    ax8b.set_title("B. Trans-Eurasian Geographic Subgroup Performance (Pooled vs. Holdout)")
     ax8b.legend(
         ncol=2,
         loc="upper center",

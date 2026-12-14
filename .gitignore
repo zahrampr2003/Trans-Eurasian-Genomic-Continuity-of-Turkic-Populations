@@ -1,5 +1,7 @@
 # Raw and intermediate genomic datasets (kept locally, not tracked)
 data/
+data/raw/
+data/processed/
 raw_data/
 *.bed
 *.bim
@@ -18,19 +20,16 @@ raw_data/
 *.xlsx
 *.soft.txt
 
-# Generated figures and image exports
-figures/
+# Scratch/ad-hoc plot folders (publication figures in figures/*.pdf and figures/*.png ARE tracked)
 plots/
-*.png
 *.jpg
 *.jpeg
 *.tif
 *.tiff
 *.svg
-*.pdf
 *.eps
 
-# Model checkpoints and binary artifacts
+# Model checkpoints and binary weights (regenerated locally by run_pipeline.py)
 models/
 *.pt
 *.pth
@@ -50,7 +49,7 @@ logs/
 *.out
 *.synctex.gz
 
-# Python / R environments, caches, and IDE metadata
+# Python / R environments, caches, and IDE/OS junk
 .venv/
 venv/
 env/

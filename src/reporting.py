@@ -52,15 +52,14 @@ def export_all_manuscript_word_tables(all_results: Dict[str, Any], out_dir: Path
     for _, r in df_f4.iterrows():
         tp = r["Turkic_Population"]
         np_ = r["Sympatric_Neighbor"]
-        t_ssm = df_nnls.loc[tp, "SSM_Ancient_Turkic_Mean"] * 100 if tp in df_nnls.index else 0.0
-        t_prox = df_nnls.loc[tp, "Proximal_Medieval_Turkic_Steppe_Mean"] * 100 if tp in df_nnls.index else 0.0
-        n_ssm = df_nnls.loc[np_, "SSM_Ancient_Turkic_Mean"] * 100 if np_ in df_nnls.index else 0.0
+        t_ssm = df_nnls.loc[tp, "East_Steppe_Siberia_Ref_Mean"] * 100 if tp in df_nnls.index else 0.0
+        n_ssm = df_nnls.loc[np_, "East_Steppe_Siberia_Ref_Mean"] * 100 if np_ in df_nnls.index else 0.0
         t1_rows.append(
             {
                 "Turkic Population (n)": f"{tp} ({int(r['N_Turkic'])})",
                 "Sympatric Neighbor (n)": f"{np_} ({int(r['N_Neighbor'])})",
-                "Turkic Distal SSM / Proximal Steppe (%)": f"{t_ssm:.1f}% / {t_prox:.1f}%",
-                "Neighbor Distal SSM (%)": f"{n_ssm:.1f}%",
+                "Turkic East-Steppe Simplex (%)": f"{t_ssm:.1f}%",
+                "Neighbor East-Steppe Simplex (%)": f"{n_ssm:.1f}%",
                 "f4 (x 10^-3 ± SE)": f"{r['f4_est']*1e3:+.2f} ± {r['f4_se']*1e3:.2f}",
                 "5-Mb Jackknife Z": f"{r['f4_Z']:+.2f}",
                 "Welch t (FDR q)": f"{r['Welch_t']:+.2f} ({r['BH_FDR_q']:.2e})",
@@ -165,6 +164,22 @@ def export_all_manuscript_word_tables(all_results: Dict[str, Any], out_dir: Path
     df_rel_sens = pd.DataFrame(all_results["stage6_multi_architecture_benchmark"]["unrelated_holdout_sensitivity"])
     md_lines.append(df_rel_sens.to_markdown(index=False) + "\n\n")
 
+    # Supplementary Table S4: Unseen-population (LOPO / GroupKFold), cross-panel, & geography-only generalization audit
+    md_lines.append(
+        "## Supplementary Table S4. Unseen-Population (LOPO & 5-Fold GroupKFold), Cross-Panel Transfer, and Geography-Only Generalization Audit\n"
+    )
+    df_lopo = pd.DataFrame(all_results["stage6_multi_architecture_benchmark"]["lopo_cross_panel_audit"])
+    md_lines.append(df_lopo.to_markdown(index=False) + "\n\n")
+
+    # Supplementary Table S5: ALDER sympatric negative controls and d_min sensitivity
+    md_lines.append(
+        "## Supplementary Table S5. ALDER Sympatric Non-Turkic Negative Controls and Starting-Distance (d_min = 0.5 vs. 1.0 cM) Sensitivity Audit\n"
+    )
+    df_alder_sens = pd.DataFrame(
+        all_results["stage4_ibd_ld_decay_and_uniparental"]["alder_controls_and_dmin_sensitivity"]
+    )
+    md_lines.append(df_alder_sens.to_markdown(index=False) + "\n\n")
+
     out_md = out_dir / "Manuscript_All_Tables_Formatted.md"
     out_md.write_text("\n".join(md_lines), encoding="utf-8")
     logger.info(f"Wrote formatted tables to {out_md}")
@@ -195,8 +210,6 @@ def export_programmatic_ssot_and_manifest(
                 "global_seed": cfg.global_seed,
                 "python_version": sys.version.split()[0],
                 "cuda_enabled": cfg.device.cuda_available,
-                "zero_simulation_verified": True,
-                "nested_zero_leakage_verified": True,
                 "n_layer0_outgroup": data.n_layer0_outgroup,
                 "n_layer1_reference": data.n_layer1_ref,
                 "n_layer2_discovery": int(len(data.layer2_df)),
@@ -230,6 +243,7 @@ def export_programmatic_ssot_and_manifest(
                 "benchmark_table": stage6_res["benchmark_table"],
                 "nested_outer_fold_audit": stage6_res["nested_outer_fold_audit"],
                 "unrelated_holdout_sensitivity": stage6_res["unrelated_holdout_sensitivity"],
+                "lopo_cross_panel_audit": stage6_res["lopo_cross_panel_audit"],
                 "frozen_thresholds": stage6_res["frozen_thresholds"],
             },
             "stage7_explainable_ai_and_fairness": {
@@ -242,17 +256,17 @@ def export_programmatic_ssot_and_manifest(
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(ssot_payload, f, indent=2)
 
-    az_prox = next(
+    az_ssm = next(
         (
-            r["Proximal_Medieval_Turkic_Steppe_Mean"]
+            r["East_Steppe_Siberia_Ref_Mean"]
             for r in stage3_res["population_nnls_table"]
             if r["Population"] == "Azerbaijanis"
         ),
         0.0,
     )
-    gag_prox = next(
+    gag_ssm = next(
         (
-            r["Proximal_Medieval_Turkic_Steppe_Mean"]
+            r["East_Steppe_Siberia_Ref_Mean"]
             for r in stage3_res["population_nnls_table"]
             if r["Population"] == "Gagauz"
         ),
@@ -261,6 +275,14 @@ def export_programmatic_ssot_and_manifest(
 
     bm_df = pd.DataFrame(stage6_res["benchmark_table"])
     stack_bm = bm_df[bm_df["Model"] == "MultiOmic_SuperLearner_Stack"].set_index("Cohort")
+    lopo_row = next(
+        (
+            r
+            for r in stage6_res["lopo_cross_panel_audit"]
+            if r["Validation_Regime"] == "43Fold_LeaveOnePopulationOut_LOPO"
+        ),
+        {"ElasticNet_AUROC": float("nan"), "XGBoost_AUROC": float("nan")},
+    )
 
     flat_kv: List[Dict[str, Any]] = [
         {"Metric_Key": "GLOBAL_SEED", "Value": str(cfg.global_seed)},
@@ -271,13 +293,13 @@ def export_programmatic_ssot_and_manifest(
         {"Metric_Key": "STAGE1_HLA_ONLY_AUROC", "Value": f"{stage1_res['auroc_hla_only_m0']:.4f}"},
         {"Metric_Key": "STAGE1_NEUTRAL_AUTOSOMAL_AUROC", "Value": f"{stage1_res['auroc_neutral_autosomal_m1']:.4f}"},
         {"Metric_Key": "STAGE1_DELONG_Z_NEUTRAL_VS_HLA", "Value": f"{stage1_res['delong_z_neutral_vs_hla']:.2f}"},
-        {"Metric_Key": "STAGE1_BOUNDARY_OUTLIERS_DISCOVERY", "Value": str(stage1_res["flagged_admin_l2"])},
+        {"Metric_Key": "STAGE1_BOUNDARY_OVERLAP_DISCOVERY", "Value": str(stage1_res["flagged_boundary_overlap_l2"])},
         {"Metric_Key": "STAGE2_HOUSEKEEPING_FALSE_POSITIVES", "Value": str(stage2_res["housekeeping_false_positives"])},
         {"Metric_Key": "STAGE2_REPLICATION_R_L2_L3", "Value": f"{stage2_res['replication_r_l2_vs_l3']:.4f}"},
         {"Metric_Key": "STAGE2_REPLICATION_R_L2_L4", "Value": f"{stage2_res['replication_r_l2_vs_l4']:.4f}"},
         {"Metric_Key": "STAGE3_KAPPA2_CONDITION_NUMBER", "Value": f"{stage3_res['signature_condition_number_kappa2']:.3f}"},
-        {"Metric_Key": "STAGE3_AZERBAIJANIS_PROXIMAL_STEPPE_PCT", "Value": f"{100.0 * az_prox:.2f}%"},
-        {"Metric_Key": "STAGE3_GAGAUZ_PROXIMAL_STEPPE_PCT", "Value": f"{100.0 * gag_prox:.2f}%"},
+        {"Metric_Key": "STAGE3_AZERBAIJANIS_EAST_STEPPE_SIMPLEX_PCT", "Value": f"{100.0 * az_ssm:.2f}%"},
+        {"Metric_Key": "STAGE3_GAGAUZ_EAST_STEPPE_SIMPLEX_PCT", "Value": f"{100.0 * gag_ssm:.2f}%"},
         {"Metric_Key": "STAGE3_MIN_F4_Z_SCORE", "Value": f"{stage3_res['min_f4_z']:.2f}"},
         {"Metric_Key": "STAGE3_MAX_F4_Z_SCORE", "Value": f"{stage3_res['max_f4_z']:.2f}"},
         {"Metric_Key": "STAGE3_MEAN_SYMPATRIC_MAHALANOBIS_D", "Value": f"{stage3_res['mean_sympatric_mahalanobis_d']:.2f}"},
@@ -285,10 +307,12 @@ def export_programmatic_ssot_and_manifest(
         {"Metric_Key": "STAGE6_SUPERLEARNER_NESTED_OOF_AUROC", "Value": f"{stack_bm.loc['Layer2_Discovery_OOF', 'AUROC']:.4f}"},
         {"Metric_Key": "STAGE6_SUPERLEARNER_VAL1_AUROC", "Value": f"{stack_bm.loc['Layer3_Holdout_Val1', 'AUROC']:.4f}"},
         {"Metric_Key": "STAGE6_SUPERLEARNER_VAL2_AUROC", "Value": f"{stack_bm.loc['Layer4_Holdout_Val2', 'AUROC']:.4f}"},
-        {"Metric_Key": "STAGE7_LRT_CHI2_POOLED", "Value": f"{stage7_res['lrt_chi2']:.2f}"},
-        {"Metric_Key": "STAGE7_LRT_CHI2_HOLDOUT_ONLY", "Value": f"{stage7_res['holdout_only_lrt_chi2']:.2f}"},
-        {"Metric_Key": "STAGE7_XAI_SPEARMAN_SHAP_VS_BRIER", "Value": f"{stage7_res['xai_spearman_rho_shap_vs_brier']:.4f}"},
-        {"Metric_Key": "STAGE7_XAI_SPEARMAN_SHAP_VS_IG", "Value": f"{stage7_res['xai_spearman_rho_shap_vs_ig']:.4f}"},
+        {"Metric_Key": "STAGE6_LOPO_ELASTICNET_AUROC", "Value": f"{float(lopo_row['ElasticNet_AUROC']):.4f}"},
+        {"Metric_Key": "STAGE6_LOPO_XGBOOST_AUROC", "Value": f"{float(lopo_row['XGBoost_AUROC']):.4f}"},
+        {"Metric_Key": "STAGE7_MLE_LRT_CHI2_POOLED", "Value": f"{stage7_res['lrt_chi2']:.2f}"},
+        {"Metric_Key": "STAGE7_MLE_LRT_CHI2_HOLDOUT_ONLY", "Value": f"{stage7_res['holdout_only_lrt_chi2']:.2f}"},
+        {"Metric_Key": "STAGE7_HOLDOUT_XAI_SPEARMAN_SHAP_VS_BRIER", "Value": f"{stage7_res['xai_spearman_rho_shap_vs_brier']:.4f}"},
+        {"Metric_Key": "STAGE7_HOLDOUT_XAI_SPEARMAN_SHAP_VS_IG", "Value": f"{stage7_res['xai_spearman_rho_shap_vs_ig']:.4f}"},
     ]
     manuscript_tsv = tables_dir / "manuscript_summary_metrics.tsv"
     pd.DataFrame(flat_kv).to_csv(manuscript_tsv, sep="\t", index=False)

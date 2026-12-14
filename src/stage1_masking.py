@@ -187,28 +187,37 @@ def run_stage1_masking_and_label_purification(
     cfg.paths.models_dir.mkdir(parents=True, exist_ok=True)
     joblib.dump(purifier_state, cfg.paths.models_dir / "purifier_state.joblib")
 
+    in_boundary_l2, _, _ = score_nonturkic_boundary_blind(
+        purifier_state, X_l2_neutral, df_l2["IBD_Total_Steppe_cM"].to_numpy(dtype=float)
+    )
     verified_nonturkic_l2 = df_l2["Primary_Ethno_Label"].to_numpy(dtype=int) == 0
-    spec_pur_l2 = float(np.mean(~flag_l2[verified_nonturkic_l2]))
-    sens_pur_l2 = float(np.mean(post_l2[flag_l2])) if np.any(flag_l2) else 1.0
+    verified_turkic_l2 = ~verified_nonturkic_l2
+    nonturkic_containment_l2 = float(np.mean(in_boundary_l2[verified_nonturkic_l2]))
+    turkic_overlap_rate_l2 = float(np.mean(in_boundary_l2[verified_turkic_l2]))
+    flagged_mean_post_l2 = float(np.mean(post_l2[flag_l2])) if np.any(flag_l2) else float("nan")
 
-    # Discovery-imputed NNLS preview for Stage 1 Western Turkic sensitivity check
+    # Discovery-imputed simplex NNLS preview for Western Turkic boundary overlap summary
     W2_emp = solve_simplex_projected_nnls(
         X_l2_neutral, data.ancient_signature_matrix, feature_medians=purifier_state.feature_medians
     )
     df_l2["Empirical_W_SSM"] = W2_emp[:, 0]
     west_mask = df_l2["Nominal_Pop"].isin(["Azerbaijanis", "Anatolian_Turks", "Gagauz", "Balkars", "Kumyks"])
-    ssm_unpurified = float(df_l2.loc[west_mask & (df_l2["Primary_Ethno_Label"] == 1), "Empirical_W_SSM"].mean())
-    ssm_purified = (
-        float(df_l2.loc[west_mask & (df_l2["Sensitivity_Trimmed_Label"] == 1), "Empirical_W_SSM"].mean())
-        if np.any(west_mask & (df_l2["Sensitivity_Trimmed_Label"] == 1))
-        else ssm_unpurified
+    west_turkic_all = west_mask & (df_l2["Primary_Ethno_Label"] == 1)
+    west_turkic_unflagged = west_mask & (df_l2["Sensitivity_Trimmed_Label"] == 1)
+    n_west_total = int(np.sum(west_turkic_all))
+    n_west_unflagged = int(np.sum(west_turkic_unflagged))
+    ssm_unpurified = float(df_l2.loc[west_turkic_all, "Empirical_W_SSM"].mean())
+    ssm_unflagged = (
+        float(df_l2.loc[west_turkic_unflagged, "Empirical_W_SSM"].mean())
+        if n_west_unflagged > 0
+        else float("nan")
     )
 
-    ibd_unpurified = float(df_l2.loc[west_mask & (df_l2["Primary_Ethno_Label"] == 1), "IBD_Total_Steppe_cM"].mean())
-    ibd_purified = (
-        float(df_l2.loc[west_mask & (df_l2["Sensitivity_Trimmed_Label"] == 1), "IBD_Total_Steppe_cM"].mean())
-        if np.any(west_mask & (df_l2["Sensitivity_Trimmed_Label"] == 1))
-        else ibd_unpurified
+    ibd_unpurified = float(df_l2.loc[west_turkic_all, "IBD_Total_Steppe_cM"].mean())
+    ibd_unflagged = (
+        float(df_l2.loc[west_turkic_unflagged, "IBD_Total_Steppe_cM"].mean())
+        if n_west_unflagged > 0
+        else float("nan")
     )
 
     # 5-fold CV comparing MHC/HLA-only (M=0) vs neutral autosomal windows (M=1)
@@ -260,15 +269,18 @@ def run_stage1_masking_and_label_purification(
         "delong_p_neutral_vs_hla": p_delong,
         "frozen_maha_q95_cutoff": purifier_state.maha_q95_cutoff,
         "frozen_ibd_q88_cutoff": purifier_state.ibd_steppe_q88_cutoff,
-        "flagged_admin_l2": int(np.sum(flag_l2)),
-        "flagged_admin_l3": int(np.sum(flag_l3)),
-        "flagged_admin_l4": int(np.sum(flag_l4)),
-        "purifier_sensitivity_l2": sens_pur_l2,
-        "purifier_specificity_l2": spec_pur_l2,
-        "western_turkic_ssm_unpurified_pct": ssm_unpurified * 100.0,
-        "western_turkic_ssm_purified_pct": ssm_purified * 100.0,
-        "western_turkic_ibd_unpurified_cm": ibd_unpurified,
-        "western_turkic_ibd_purified_cm": ibd_purified,
+        "flagged_boundary_overlap_l2": int(np.sum(flag_l2)),
+        "flagged_boundary_overlap_l3": int(np.sum(flag_l3)),
+        "flagged_boundary_overlap_l4": int(np.sum(flag_l4)),
+        "nonturkic_boundary_containment_rate_l2": nonturkic_containment_l2,
+        "turkic_boundary_overlap_rate_l2": turkic_overlap_rate_l2,
+        "flagged_boundary_mean_posterior_l2": flagged_mean_post_l2,
+        "western_turkic_discovery_n_total": n_west_total,
+        "western_turkic_discovery_n_outside_boundary": n_west_unflagged,
+        "western_turkic_ssm_all_pct": ssm_unpurified * 100.0,
+        "western_turkic_ssm_outside_boundary_pct": ssm_unflagged * 100.0 if not np.isnan(ssm_unflagged) else float("nan"),
+        "western_turkic_ibs_all_cm": ibd_unpurified,
+        "western_turkic_ibs_outside_boundary_cm": ibd_unflagged,
         "oof_hla_probs": oof_hla,
         "oof_neutral_probs": oof_neutral,
     }

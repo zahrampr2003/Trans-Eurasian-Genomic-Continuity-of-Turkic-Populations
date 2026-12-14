@@ -12,7 +12,7 @@ import pandas as pd
 from scipy import special
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import GroupKFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 
 from .config import HAS_TORCH, PipelineConfig
@@ -28,9 +28,13 @@ from .models_binn import (
 from .stage2_orthogonalize import (
     ZeroLeakageFoldState,
     apply_partitioned_gram_orthogonalizer,
-    fit_partitioned_gram_orthogonalizer,
+    build_nuisance_covariate_matrix,
 )
-from .stage5_stability import assemble_multimodal_neutral_feature_matrix
+from .stage5_stability import (
+    assemble_multimodal_neutral_feature_matrix,
+    build_fold_multimodal_features,
+    rank_features_elasticnet_stability,
+)
 from .stats_utils import (
     compute_cnri_and_idi,
     exact_delong_roc_test,
@@ -86,14 +90,15 @@ def run_stage6_multi_architecture_benchmark(
     logger.info("Stage 6: Nested multi-architecture ML and BINN benchmark")
 
     s6_cfg = cfg.stage6
+    s5_cfg = cfg.stage5
     seed = cfg.global_seed
-    lambda_g = float(cfg.stage2["lambda_ridge"])
     n_outer = int(s6_cfg["outer_cv_splits"])
     n_inner = int(s6_cfg["inner_cv_splits"])
     n_boot_ci = int(s6_cfg["n_bootstrap_ci"])
     meta_c = float(s6_cfg["meta_c"])
     platt_c = float(s6_cfg["platt_c"])
     platt_scale = float(s6_cfg["platt_logit_scale"])
+    k_star = len(selected_indices)
 
     active_mask = data.neutral_feature_mask | data.housekeeping_feature_mask
     n_neutral = int(np.sum(data.neutral_feature_mask))
@@ -119,7 +124,10 @@ def run_stage6_multi_architecture_benchmark(
     oof_stack_raw = np.zeros(len(y2), dtype=float)
     nested_fold_audit: List[Dict[str, Any]] = []
 
-    # Nested 5-fold Discovery OOF cross-validation
+    # Fully nested 5-fold Discovery OOF cross-validation:
+    # NNLS poles, IBS 90th-percentile thresholds, FWL orthogonalizer, ElasticNet stability
+    # feature selection, scalers, base models, Platt calibrators, and meta-learner are ALL
+    # fitted strictly within tr_idx for each outer fold.
     for fold_k, (tr_idx, va_idx) in enumerate(skf_outer.split(X2_act, y2)):
         assert set(tr_idx.tolist()).isdisjoint(set(va_idx.tolist())), (
             f"Outer fold {fold_k + 1} train/val index overlap detected"
@@ -130,19 +138,34 @@ def run_stage6_multi_architecture_benchmark(
         df_tr, df_va = df2.iloc[tr_idx], df2.iloc[va_idx]
         y_tr = y2[tr_idx]
 
-        # Fit outer-fold orthogonalizer on tr_idx only
-        omega_outer = fit_partitioned_gram_orthogonalizer(
-            X2_act[tr_idx], df_tr, y_tr,
-            fold_id=fold_k + 1, train_indices=tr_idx, val_indices=va_idx, lambda_g=lambda_g,
+        X_tr_cand, X_va_cand = build_fold_multimodal_features(
+            data,
+            cfg,
+            X2_act[tr_idx],
+            df_tr,
+            y_tr,
+            X2_act[va_idx],
+            df_va,
+            fold_id=fold_k + 1,
+            train_indices=tr_idx,
+            val_indices=va_idx,
         )
-        X_tr_sig = _build_signature_matrix_with_omega(
-            omega_outer, X2_act[tr_idx], df_tr, n_neutral, neutral_names,
-            data.ancient_centroid_names, selected_indices,
+
+        # Nested feature selection strictly inside tr_idx (250 randomized ElasticNet subsamples)
+        fold_rank, _, _ = rank_features_elasticnet_stability(
+            X_tr_cand,
+            y_tr,
+            n_bootstraps=250,
+            sub_frac=float(s5_cfg["subsample_fraction"]),
+            w_low=float(s5_cfg["weakness_low"]),
+            w_high=float(s5_cfg["weakness_high"]),
+            alpha_en=float(s5_cfg["elasticnet_alpha"]),
+            l1_en=float(s5_cfg["elasticnet_l1_ratio"]),
+            seed=seed + 600 + fold_k,
         )
-        X_va_sig = _build_signature_matrix_with_omega(
-            omega_outer, X2_act[va_idx], df_va, n_neutral, neutral_names,
-            data.ancient_centroid_names, selected_indices,
-        )
+        fold_sel_idx = fold_rank[:k_star].tolist()
+        X_tr_sig = X_tr_cand[:, fold_sel_idx]
+        X_va_sig = X_va_cand[:, fold_sel_idx]
 
         hla_med_outer = fit_column_medians(X2_hla[tr_idx], fallback=0.5)
         X_tr_hla = impute_with_medians(X2_hla[tr_idx], hla_med_outer)
@@ -159,19 +182,21 @@ def run_stage6_multi_architecture_benchmark(
             assert set(in_tr_global.tolist()).isdisjoint(set(va_idx.tolist()))
 
             df_in_tr, df_in_va = df2.iloc[in_tr_global], df2.iloc[in_va_global]
-            omega_in = fit_partitioned_gram_orthogonalizer(
-                X2_act[in_tr_global], df_in_tr, y2[in_tr_global],
+            X_in_tr_cand, X_in_va_cand = build_fold_multimodal_features(
+                data,
+                cfg,
+                X2_act[in_tr_global],
+                df_in_tr,
+                y2[in_tr_global],
+                X2_act[in_va_global],
+                df_in_va,
                 fold_id=(fold_k + 1) * 10 + (in_k + 1),
-                train_indices=in_tr_global, val_indices=in_va_global, lambda_g=lambda_g,
+                train_indices=in_tr_global,
+                val_indices=in_va_global,
             )
-            X_in_tr_sig = _build_signature_matrix_with_omega(
-                omega_in, X2_act[in_tr_global], df_in_tr, n_neutral, neutral_names,
-                data.ancient_centroid_names, selected_indices,
-            )
-            X_in_va_sig = _build_signature_matrix_with_omega(
-                omega_in, X2_act[in_va_global], df_in_va, n_neutral, neutral_names,
-                data.ancient_centroid_names, selected_indices,
-            )
+            X_in_tr_sig = X_in_tr_cand[:, fold_sel_idx]
+            X_in_va_sig = X_in_va_cand[:, fold_sel_idx]
+
             sc_in_sig = StandardScaler().fit(X_in_tr_sig)
             X_in_tr_sig_s = sc_in_sig.transform(X_in_tr_sig)
             X_in_va_sig_s = sc_in_sig.transform(X_in_va_sig)
@@ -237,6 +262,7 @@ def run_stage6_multi_architecture_benchmark(
             platt_stack_k, raw_va_stack, logit_scale=platt_scale
         )
 
+        overlap_locked = len(set(fold_sel_idx).intersection(set(selected_indices)))
         nested_fold_audit.append(
             {
                 "outer_fold": fold_k + 1,
@@ -244,6 +270,7 @@ def run_stage6_multi_architecture_benchmark(
                 "n_val": int(len(va_idx)),
                 "train_sha256": tr_hash[:16],
                 "val_sha256": va_hash[:16],
+                "fold_selected_overlap_with_locked_k": f"{overlap_locked}/{k_star}",
                 "stack_fold_auroc": float(roc_auc_score(y2[va_idx], oof_cal_store[STACK_NAME][va_idx])),
             }
         )
@@ -431,19 +458,163 @@ def run_stage6_multi_architecture_benchmark(
         cfg.paths.results_tables_dir / "supp_sensitivity_holdout_unrelated_auroc.tsv", sep="\t", index=False
     )
 
+    # Generalization audit: Unseen-population (LOPO & 5-fold GroupKFold), Cross-Panel, & Geography-Only
+    df_all_core = pd.concat([df2, df3, df4], ignore_index=True).sort_values("Core_Row_Index").reset_index(drop=True)
+    X_all_raw_cat = np.vstack([data.layer2_X_raw, data.layer3_X_raw, data.layer4_X_raw])
+    order_core = np.argsort(
+        np.concatenate(
+            [
+                df2["Core_Row_Index"].to_numpy(dtype=int),
+                df3["Core_Row_Index"].to_numpy(dtype=int),
+                df4["Core_Row_Index"].to_numpy(dtype=int),
+            ]
+        )
+    )
+    X_all_act = X_all_raw_cat[order_core][:, active_mask]
+    y_all = df_all_core["Primary_Ethno_Label"].to_numpy(dtype=int)
+
+    def _fit_predict_split_models(tr_rows: np.ndarray, te_rows: np.ndarray, split_seed: int) -> Dict[str, np.ndarray]:
+        X_tr_c, X_te_c = build_fold_multimodal_features(
+            data,
+            cfg,
+            X_all_act[tr_rows],
+            df_all_core.iloc[tr_rows],
+            y_all[tr_rows],
+            X_all_act[te_rows],
+            df_all_core.iloc[te_rows],
+            fold_id=-2,
+            train_indices=tr_rows,
+            val_indices=te_rows,
+        )
+        # Re-select top k_star features strictly inside tr_rows so te_rows never touch feature selection
+        split_rank, _, _ = rank_features_elasticnet_stability(
+            X_tr_c,
+            y_all[tr_rows],
+            n_bootstraps=120,
+            sub_frac=float(s5_cfg["subsample_fraction"]),
+            w_low=float(s5_cfg["weakness_low"]),
+            w_high=float(s5_cfg["weakness_high"]),
+            alpha_en=float(s5_cfg["elasticnet_alpha"]),
+            l1_en=float(s5_cfg["elasticnet_l1_ratio"]),
+            seed=split_seed,
+        )
+        split_sel = split_rank[:k_star].tolist()
+        X_tr_s_raw = X_tr_c[:, split_sel]
+        X_te_s_raw = X_te_c[:, split_sel]
+        sc_g = StandardScaler().fit(X_tr_s_raw)
+        X_tr_s_std = sc_g.transform(X_tr_s_raw)
+        X_te_s_std = sc_g.transform(X_te_s_raw)
+        preds: Dict[str, np.ndarray] = {}
+        for m_nm in ("Occam_ElasticNet", "XGBoost_CUDA", "LightGBM_LeafWise"):
+            clf_g = build_base_model_instance(m_nm, cfg, seed=seed)
+            clf_g.fit(X_tr_s_std, y_all[tr_rows])
+            preds[m_nm] = clf_g.predict_proba(X_te_s_std)[:, 1]
+        return preds
+
+    gen_audit_rows: List[Dict[str, Any]] = []
+
+    # 1. Geography + Panel-Batch ONLY baseline on Holdout Split 1 and Split 2
+    C2_geo = build_nuisance_covariate_matrix(df2)
+    C3_geo = build_nuisance_covariate_matrix(df3)
+    C4_geo = build_nuisance_covariate_matrix(df4)
+    sc_geo = StandardScaler().fit(C2_geo)
+    lr_geo = LogisticRegression(C=1.0, max_iter=500, random_state=seed).fit(sc_geo.transform(C2_geo), y2)
+    for split_lbl, y_s, C_s in [
+        ("Holdout_Split1_Val1", y3, C3_geo),
+        ("Holdout_Split2_Val2", y4, C4_geo),
+        ("Pooled_Holdout_Val1_Val2", np.concatenate([y3, y4]), np.vstack([C3_geo, C4_geo])),
+    ]:
+        p_geo = lr_geo.predict_proba(sc_geo.transform(C_s))[:, 1]
+        gen_audit_rows.append(
+            {
+                "Validation_Regime": "Geography_and_Batch_Only_Baseline",
+                "Test_Subset": split_lbl,
+                "N_Test": int(len(y_s)),
+                "N_Turkic": int(np.sum(y_s == 1)),
+                "ElasticNet_AUROC": float(roc_auc_score(y_s, p_geo)),
+                "XGBoost_AUROC": float("nan"),
+                "LightGBM_AUROC": float("nan"),
+            }
+        )
+
+    # 2. 5-Fold GroupKFold by Population (zero population overlap between train & test)
+    gkf = GroupKFold(n_splits=5)
+    pop_groups = df_all_core["Nominal_Pop"].to_numpy()
+    oof_gkf = {m: np.zeros(len(y_all), dtype=float) for m in ("Occam_ElasticNet", "XGBoost_CUDA", "LightGBM_LeafWise")}
+    for gk_i, (tr_r, te_r) in enumerate(gkf.split(X_all_act, y_all, groups=pop_groups)):
+        p_map = _fit_predict_split_models(tr_r, te_r, split_seed=seed + 1100 + gk_i)
+        for m_nm, pv in p_map.items():
+            oof_gkf[m_nm][te_r] = pv
+    gen_audit_rows.append(
+        {
+            "Validation_Regime": "5Fold_GroupKFold_Unseen_Populations",
+            "Test_Subset": "All_43_Populations_OOF",
+            "N_Test": int(len(y_all)),
+            "N_Turkic": int(np.sum(y_all == 1)),
+            "ElasticNet_AUROC": float(roc_auc_score(y_all, oof_gkf["Occam_ElasticNet"])),
+            "XGBoost_AUROC": float(roc_auc_score(y_all, oof_gkf["XGBoost_CUDA"])),
+            "LightGBM_AUROC": float(roc_auc_score(y_all, oof_gkf["LightGBM_LeafWise"])),
+        }
+    )
+
+    # 3. 43-Fold Leave-One-Population-Out (LOPO)
+    oof_lopo = {m: np.zeros(len(y_all), dtype=float) for m in ("Occam_ElasticNet", "XGBoost_CUDA", "LightGBM_LeafWise")}
+    for lp_i, pop_name in enumerate(df_all_core["Nominal_Pop"].unique()):
+        te_r = np.where(pop_groups == pop_name)[0]
+        tr_r = np.where(pop_groups != pop_name)[0]
+        p_map = _fit_predict_split_models(tr_r, te_r, split_seed=seed + 1200 + lp_i)
+        for m_nm, pv in p_map.items():
+            oof_lopo[m_nm][te_r] = pv
+    gen_audit_rows.append(
+        {
+            "Validation_Regime": "43Fold_LeaveOnePopulationOut_LOPO",
+            "Test_Subset": "All_43_Populations_OOF",
+            "N_Test": int(len(y_all)),
+            "N_Turkic": int(np.sum(y_all == 1)),
+            "ElasticNet_AUROC": float(roc_auc_score(y_all, oof_lopo["Occam_ElasticNet"])),
+            "XGBoost_AUROC": float(roc_auc_score(y_all, oof_lopo["XGBoost_CUDA"])),
+            "LightGBM_AUROC": float(roc_auc_score(y_all, oof_lopo["LightGBM_LeafWise"])),
+        }
+    )
+
+    # 4. 4-Fold Leave-One-Panel-Out (Cross-Panel Transfer)
+    panel_labels = {0: "Panel0_Turkic", 1: "Panel1_Caucasus", 2: "Panel2_Afghan", 3: "Panel3_Khazar3"}
+    panel_vec = df_all_core["Panel_Source"].to_numpy(dtype=int)
+    for pid in range(4):
+        te_r = np.where(panel_vec == pid)[0]
+        tr_r = np.where(panel_vec != pid)[0]
+        p_map = _fit_predict_split_models(tr_r, te_r, split_seed=seed + 1300 + pid)
+        gen_audit_rows.append(
+            {
+                "Validation_Regime": "LeaveOnePanelOut_CrossPanel",
+                "Test_Subset": panel_labels[pid],
+                "N_Test": int(len(te_r)),
+                "N_Turkic": int(np.sum(y_all[te_r] == 1)),
+                "ElasticNet_AUROC": float(roc_auc_score(y_all[te_r], p_map["Occam_ElasticNet"])),
+                "XGBoost_AUROC": float(roc_auc_score(y_all[te_r], p_map["XGBoost_CUDA"])),
+                "LightGBM_AUROC": float(roc_auc_score(y_all[te_r], p_map["LightGBM_LeafWise"])),
+            }
+        )
+
+    pd.DataFrame(gen_audit_rows).to_csv(
+        cfg.paths.results_tables_dir / "supp_sensitivity_lopo_and_cross_panel.tsv", sep="\t", index=False
+    )
+
     stack_l2_auc = float(roc_auc_score(y2, oof_cal_store[STACK_NAME]))
     stack_l3_auc = float(roc_auc_score(y3, ext1_cal_store[STACK_NAME]))
     stack_l4_auc = float(roc_auc_score(y4, ext2_cal_store[STACK_NAME]))
 
     logger.info(
         f"Stage 6: {STACK_NAME} AUROC: "
-        f"Discovery OOF={stack_l2_auc:.4f} | Val1={stack_l3_auc:.4f} | Val2={stack_l4_auc:.4f}"
+        f"Fully-Nested Discovery OOF={stack_l2_auc:.4f} | Split1={stack_l3_auc:.4f} | Split2={stack_l4_auc:.4f} | "
+        f"LOPO (EN/XGB)={roc_auc_score(y_all, oof_lopo['Occam_ElasticNet']):.4f}/{roc_auc_score(y_all, oof_lopo['XGBoost_CUDA']):.4f}"
     )
 
     return {
         "benchmark_table": benchmark_rows,
         "nested_outer_fold_audit": nested_fold_audit,
         "unrelated_holdout_sensitivity": unrelated_sens_rows,
+        "lopo_cross_panel_audit": gen_audit_rows,
         "oof_calibrated_probs": oof_cal_store,
         "ext1_calibrated_probs": ext1_cal_store,
         "ext2_calibrated_probs": ext2_cal_store,
@@ -453,4 +624,6 @@ def run_stage6_multi_architecture_benchmark(
         "fitted_platt_calibrators": fitted_platt_calibrators,
         "meta_learner": meta_full,
         "X2_sig_locked": X2_sig_locked,
+        "X3_sig_locked": X3_sig_locked,
+        "X4_sig_locked": X4_sig_locked,
     }

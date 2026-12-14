@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: "If you use this software or its reproduced tables/figures, please cite it using the metadata below."
+type: software
+title: "Trans-Eurasian Genomic Continuity of Turkic-Speaking Populations"
+version: "2.0.0"
+date-released: "2026-12-15"
+license: MIT
+repository-code: "https://github.com/zahrampr2003/Trans-Eurasian-Genomic-Continuity-of-Turkic-Populations"
+url: "https://github.com/zahrampr2003/Trans-Eurasian-Genomic-Continuity-of-Turkic-Populations"
+authors:
+  - family-names: "Mousavipour"
+    given-names: "Zahra"
+abstract: >-
+  Reproducible Python 3.12 population genomics pipeline integrating four GRCh37/b37
+  PLINK SNP-array panels (N = 907; 268,749 shared non-palindromic autosomal SNPs)
+  with symmetric MHC/inversion masking, Frisch-Waugh-Lovell geographic and panel-batch
+  orthogonalization, exact KKT 5-pole convex simplex deconvolution, Busing-weighted
+  5-Mb block-jackknife Patterson's f4 symmetry testing, contiguity-guarded Steppe IBS
+  run sharing, pair-count-weighted 22-chromosome ALDER admixture dating with sympatric
+  negative controls, fully nested 5x5 cross-validated multi-architecture classification,
+  leave-one-population-out and cross-panel generalization audits, unpenalized MLE
+  multivariable independence testing, and out-of-sample Holdout feature attribution.
+keywords:
+  - population genomics
+  - Turkic populations
+  - Patterson f4 statistics
+  - ALDER admixture dating
+  - simplex deconvolution
+  - Frisch-Waugh-Lovell orthogonalization
+  - nested cross-validation
+  - explainable machine learning

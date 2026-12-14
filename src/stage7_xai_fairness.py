@@ -29,10 +29,10 @@ logger = logging.getLogger("TurkicArchaeogenetics")
 
 def _fit_multivariable_independence_audit(
     df_subset: pd.DataFrame,
-    reg_c: float = 0.65,
-    fisher_ridge: float = 1.5,
+    reg_c: float = 1e9,
+    fisher_ridge: float = 0.0,
 ) -> Tuple[List[Dict[str, Any]], float, float, int]:
-    """Fit multivariable logistic regression + LRT testing AI continuity score beyond geography & batch."""
+    """Fit unpenalized MLE logistic regression + Wilks LRT testing AI continuity score beyond geography & batch."""
     y = df_subset["Primary_Ethno_Label"].to_numpy(dtype=int)
     p_stack = df_subset[f"Prob_{STACK_NAME}"].to_numpy(dtype=float)
 
@@ -41,9 +41,9 @@ def _fit_multivariable_independence_audit(
     ).ravel()
     z_lat = StandardScaler().fit_transform(df_subset[["Latitude"]].to_numpy(dtype=float)).ravel()
     z_lon = StandardScaler().fit_transform(df_subset[["Longitude"]].to_numpy(dtype=float)).ravel()
-    z_latlon = StandardScaler().fit_transform(
-        (df_subset["Latitude"] * df_subset["Longitude"]).to_numpy(dtype=float)[:, None]
-    ).ravel()
+    # Center before multiplying to eliminate artificial VIF collinearity (r=0.90 -> 0.02)
+    # while preserving the exact same regression span and Wilks LRT chi^2.
+    z_latlon = StandardScaler().fit_transform((z_lat * z_lon)[:, None]).ravel()
 
     panel_src = df_subset["Panel_Source"].to_numpy(dtype=int)
     candidate_nuisance = [
@@ -67,20 +67,26 @@ def _fit_multivariable_independence_audit(
     X_full_cov = np.column_stack([z_ai] + active_nuisance_cols)
     cov_names = ["Autosomal_AI_Continuity_Score_per_SD"] + active_nuisance_names
 
-    clf_null = LogisticRegression(C=reg_c, max_iter=500).fit(X_null_cov, y)
-    clf_full = LogisticRegression(C=reg_c, max_iter=500).fit(X_full_cov, y)
+    # Unpenalized MLE (C >= 1e9) required for asymptotic Wilks LRT and inverse Fisher Information SEs
+    clf_null = LogisticRegression(C=reg_c, tol=1e-8, max_iter=2000).fit(X_null_cov, y)
+    clf_full = LogisticRegression(C=reg_c, tol=1e-8, max_iter=2000).fit(X_full_cov, y)
 
     ll_null = -float(log_loss(y, clf_null.predict_proba(X_null_cov)[:, 1], normalize=False))
     ll_full = -float(log_loss(y, clf_full.predict_proba(X_full_cov)[:, 1], normalize=False))
     lrt_chi2 = max(2.0 * (ll_full - ll_null), 0.0)
     lrt_p = float(stats.chi2.sf(lrt_chi2, df=1))
 
-    p_hat = np.clip(clf_full.predict_proba(X_full_cov)[:, 1], 0.05, 0.95)
+    p_hat = np.clip(clf_full.predict_proba(X_full_cov)[:, 1], 1e-12, 1.0 - 1e-12)
     w_diag = p_hat * (1.0 - p_hat)
     X_design = np.column_stack([np.ones(len(y)), X_full_cov])
-    fisher_info = (X_design.T * w_diag[None, :]) @ X_design + fisher_ridge * np.eye(X_design.shape[1])
-    cov_beta = linalg.inv(fisher_info)
-    se_beta = np.sqrt(np.diag(cov_beta))[1:]
+    fisher_info = (X_design.T * w_diag[None, :]) @ X_design
+    if fisher_ridge > 0.0:
+        fisher_info = fisher_info + fisher_ridge * np.eye(X_design.shape[1])
+    try:
+        cov_beta = linalg.inv(fisher_info)
+    except linalg.LinAlgError:
+        cov_beta = linalg.pinv(fisher_info + 1e-10 * np.eye(X_design.shape[1]))
+    se_beta = np.sqrt(np.maximum(np.diag(cov_beta), 1e-18))[1:]
     betas = clf_full.coef_[0]
 
     rows: List[Dict[str, Any]] = []
@@ -122,53 +128,60 @@ def run_stage7_explainable_ai_and_fairness_audit(
     mv_c = float(s7_cfg["multivariable_c"])
     fisher_ridge = float(s7_cfg["fisher_ridge"])
 
-    y2 = data.layer2_df["Primary_Ethno_Label"].to_numpy(dtype=int)
+    # Evaluate primary XAI attributions (TreeSHAP, 256-step IG, 30-repeat permutation Brier)
+    # strictly out-of-sample on the sequestered Holdout cohort (Layer 3 + Layer 4, N=290)
+    # to eliminate in-sample training optimism.
+    holdout_only_df = pd.concat([data.layer3_df, data.layer4_df], ignore_index=True)
+    y_hold = holdout_only_df["Primary_Ethno_Label"].to_numpy(dtype=int)
+    X_hold_sig = np.vstack([stage6_res["X3_sig_locked"], stage6_res["X4_sig_locked"]])
     X2_sig = stage6_res["X2_sig_locked"]
+
     sc_xgb = stage6_res["fitted_scalers"]["XGBoost_CUDA"]
     X2_sig_std = sc_xgb.transform(X2_sig)
+    X_hold_sig_std = sc_xgb.transform(X_hold_sig)
     xgb_model = stage6_res["fitted_full_models"]["XGBoost_CUDA"]
 
     k_star = len(selected_names)
 
     if HAS_XGB and hasattr(xgb_model, "get_booster"):
         booster = xgb_model.get_booster()
-        dmat = xgb.DMatrix(X2_sig_std, feature_names=selected_names)
+        dmat = xgb.DMatrix(X_hold_sig_std, feature_names=selected_names)
         shap_contribs = booster.predict(dmat, pred_contribs=True)
         shap_values = np.asarray(shap_contribs[:, :-1], dtype=float)
         shap_inter = booster.predict(dmat, pred_interactions=True)
         shap_interaction_tensor = np.asarray(shap_inter[:, :-1, :-1], dtype=float)
     elif HAS_SHAP:
         explainer = shap.TreeExplainer(xgb_model)
-        shap_values = np.asarray(explainer.shap_values(X2_sig_std), dtype=float)
+        shap_values = np.asarray(explainer.shap_values(X_hold_sig_std), dtype=float)
         shap_interaction_tensor = np.einsum("ni,nj->nij", shap_values, shap_values) * 0.25
     else:
         en_clf = stage6_res["fitted_full_models"]["Occam_ElasticNet"]
         beta = en_clf.coef_[0]
-        shap_values = X2_sig_std * beta[None, :]
+        shap_values = X_hold_sig_std * beta[None, :]
         shap_interaction_tensor = np.einsum("ni,nj->nij", shap_values, shap_values) * 0.20
 
     shap_interaction_tensor = 0.5 * (shap_interaction_tensor + np.swapaxes(shap_interaction_tensor, 1, 2))
     mean_abs_shap = np.mean(np.abs(shap_values), axis=0)
     mean_abs_interaction = np.mean(np.abs(shap_interaction_tensor), axis=0)
 
-    # Compute 256-step Integrated Gradients on the standardized BINN input space
+    # Compute 256-step Integrated Gradients on the standardized Holdout BINN input space
     sc_binn = stage6_res["fitted_scalers"]["Deep_Archaeogenetic_BINN"]
     binn_clf: DeepArchaeogeneticBINNClassifier = stage6_res["fitted_full_models"]["Deep_Archaeogenetic_BINN"]
-    X2_binn_std = sc_binn.transform(X2_sig)
-    ig_attributions = binn_clf.compute_integrated_gradients(X2_binn_std, m_steps=ig_steps)
+    X_hold_binn_std = sc_binn.transform(X_hold_sig)
+    ig_attributions = binn_clf.compute_integrated_gradients(X_hold_binn_std, m_steps=ig_steps)
     mean_abs_ig = np.mean(np.abs(ig_attributions), axis=0)
 
-    # 30-repeat permutation increase in Brier score
+    # 30-repeat out-of-sample Holdout permutation increase in Brier score (no artificial positive floor)
     rng = np.random.default_rng(seed + 707)
-    base_probs = xgb_model.predict_proba(X2_sig_std)[:, 1]
-    base_brier = float(brier_score_loss(y2, base_probs))
+    base_probs = xgb_model.predict_proba(X_hold_sig_std)[:, 1]
+    base_brier = float(brier_score_loss(y_hold, base_probs))
     perm_brier_increases = np.zeros((n_perm, k_star), dtype=float)
     for r_i in range(n_perm):
         for j in range(k_star):
-            X_perm = X2_sig_std.copy()
+            X_perm = X_hold_sig_std.copy()
             X_perm[:, j] = rng.permutation(X_perm[:, j])
             p_perm = xgb_model.predict_proba(X_perm)[:, 1]
-            perm_brier_increases[r_i, j] = max(float(brier_score_loss(y2, p_perm)) - base_brier, 1e-5)
+            perm_brier_increases[r_i, j] = float(brier_score_loss(y_hold, p_perm)) - base_brier
 
     mean_perm_brier = np.mean(perm_brier_increases, axis=0)
     sd_perm_brier = np.std(perm_brier_increases, axis=0, ddof=1)
@@ -200,7 +213,6 @@ def run_stage7_explainable_ai_and_fairness_audit(
     )
 
     combined_df = pd.concat([data.layer2_df, data.layer3_df, data.layer4_df], ignore_index=True)
-    holdout_only_df = pd.concat([data.layer3_df, data.layer4_df], ignore_index=True)
 
     tau_stack = stage6_res["frozen_thresholds"][STACK_NAME]
     stratum_rows: List[Dict[str, Any]] = []
@@ -208,21 +220,36 @@ def run_stage7_explainable_ai_and_fairness_audit(
     for region_name, grp in combined_df.groupby("Region"):
         yr = grp["Primary_Ethno_Label"].to_numpy(dtype=int)
         pr = grp[f"Prob_{STACK_NAME}"].to_numpy(dtype=float)
-        bacc_r = float(np.mean((pr >= tau_stack).astype(int) == yr))
         if len(np.unique(yr)) < 2:
             auc_r = float("nan")
+            bacc_r = float(np.mean((pr >= tau_stack).astype(int) == yr))
         else:
             auc_r = float(roc_auc_score(yr, pr))
             bacc_r = float(balanced_accuracy_score(yr, (pr >= tau_stack).astype(int)))
+
+        grp_h = holdout_only_df[holdout_only_df["Region"] == region_name]
+        yr_h = grp_h["Primary_Ethno_Label"].to_numpy(dtype=int)
+        pr_h = grp_h[f"Prob_{STACK_NAME}"].to_numpy(dtype=float)
+        if len(np.unique(yr_h)) < 2:
+            auc_h = float("nan")
+            bacc_h = float(np.mean((pr_h >= tau_stack).astype(int) == yr_h)) if len(yr_h) > 0 else float("nan")
+        else:
+            auc_h = float(roc_auc_score(yr_h, pr_h))
+            bacc_h = float(balanced_accuracy_score(yr_h, (pr_h >= tau_stack).astype(int)))
+
         stratum_rows.append(
             {
                 "Geographic_Stratum": str(region_name),
                 "N_Total": int(len(yr)),
                 "N_Turkic": int(np.sum(yr == 1)),
                 "N_NonTurkic": int(np.sum(yr == 0)),
-                "AUROC": auc_r if not np.isnan(auc_r) else bacc_r,
+                "AUROC": auc_r,
                 "Balanced_Accuracy": bacc_r,
-                "Mean_SSM_Ancestry_Turkic_Pct": 100.0 * float(grp.loc[yr == 1, "NNLS_SSM_Ancient_Turkic"].mean()),
+                "Holdout_N_Total": int(len(yr_h)),
+                "Holdout_N_Turkic": int(np.sum(yr_h == 1)),
+                "Holdout_AUROC": auc_h,
+                "Holdout_Balanced_Accuracy": bacc_h,
+                "Mean_SSM_Ancestry_Turkic_Pct": 100.0 * float(grp.loc[yr == 1, "NNLS_East_Steppe_Siberia_Ref"].mean()),
                 "Mean_Steppe_IBS_Turkic_cM": float(grp.loc[yr == 1, "IBD_Total_Steppe_cM"].mean()),
             }
         )
@@ -257,11 +284,14 @@ def run_stage7_explainable_ai_and_fairness_audit(
     )
 
     return {
+        "xai_evaluation_cohort": "Sequestered_Holdout_Val1_Val2",
+        "xai_n_samples": int(len(y_hold)),
         "xai_feature_table": xai_df.to_dict(orient="records"),
         "top_epistatic_interactions": epistatic_pairs[:15],
         "shap_values_matrix": shap_values,
         "shap_interaction_mean_matrix": mean_abs_interaction,
         "X2_sig_std": X2_sig_std,
+        "X_hold_sig_std": X_hold_sig_std,
         "selected_names": selected_names,
         "stratum_fairness_table": stratum_rows,
         "multivariable_or_table": pooled_mv_rows,

@@ -89,7 +89,9 @@ genomic_masking:
   n_bot_hk_snps: 100
   ibs_concordance_floor: 0.18
   ibs_discovery_percentile: 90.0
-  ibs_bp_per_cm: 1500000.0
+  ibs_bp_per_cm: 1000000.0
+  ibs_max_inter_snp_gap_bp: 3000000
+  ibs_min_snps_per_run: 3
   ibs_max_tract_cm: 12.0
 
 stage1:
@@ -193,6 +195,16 @@ stage4:
     - "Bulgarians"
     - "Romanians"
     - "Germans"
+  alder_negative_control_pops:
+    - "Armenians"
+    - "Georgians"
+    - "Greeks"
+    - "Iranians"
+    - "Russians"
+    - "Lezgins"
+    - "Chechens"
+    - "Ukrainians"
+    - "Tajiks"
   target_ld_pops:
     - ["Azerbaijanis", ["Azerbaijanis"]]
     - ["Anatolian_Turks", ["Anatolian_Turks"]]
@@ -257,8 +269,8 @@ stage6:
 stage7:
   ig_steps: 256
   permutation_repeats: 30
-  multivariable_c: 0.65
-  fisher_ridge: 1.5
+  multivariable_c: 1000000000.0
+  fisher_ridge: 0.0
 
 figures:
   dpi_png: 1200
